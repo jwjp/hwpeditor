@@ -2,7 +2,7 @@
 <h1 align="center">Hanpen</h1>
 <p align="center">Open, edit and save HWP and HWPX documents in the browser.<br><strong><a href="https://jiwon.io/hwpeditor/en/">Open the editor</a></strong> · <a href="README.md">한국어</a></p>
 
-![Editing a report in Hanpen](docs/images/editor.png)
+![Editing a report in Hanpen](docs/images/editor.en.png)
 
 HWP and HWPX are the formats of Hangul, the word processor used across Korean schools, companies and public offices. Hanpen edits them without anything to install and without an account. Documents are handled on your device and never uploaded, and after the first visit it works offline.
 
