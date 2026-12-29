@@ -1,6 +1,6 @@
 <p align="center"><img src="public/icon.svg" width="76" alt=""></p>
 <h1 align="center">Hanpen</h1>
-<p align="center">Open, edit and save HWP and HWPX documents in the browser.<br><strong><a href="https://jiwon.io/hwpeditor/en/">Open the editor</a></strong> · <a href="README.md">한국어</a></p>
+<p align="center">Open, edit and save HWP and HWPX documents in the browser.<br><strong><a href="https://jiwon.io/hwpeditor/en/">Open the editor</a></strong> · <a href="https://github.com/jwjp/hwpeditor/releases/latest">Windows app</a> · <a href="README.md">한국어</a></p>
 
 ![Editing a report in Hanpen](docs/images/editor.en.png)
 
@@ -23,6 +23,10 @@ HWP and HWPX are the formats of Hangul, the word processor used across Korean sc
 
 Press `Ctrl+Shift+P` to find any command by name.
 
+## Windows app
+
+Download the `-setup.exe` file from the [latest release](https://github.com/jwjp/hwpeditor/releases/latest). It does the same as the web version, and opens documents from Explorer through "Open with". It never takes over your default app, and goes online only to look for a new version. There is no Windows code signature yet, so Windows may warn you during installation.
+
 ## Good to know
 
 - Keep the original of important documents. The layout can differ a little from Hangul's, and opening the saved files in Hangul itself has not been tested enough yet.
@@ -32,7 +36,7 @@ Press `Ctrl+Shift+P` to find any command by name.
 - Names, addresses and text in pictures are not found as personal data. Check the document again before you publish it.
 - Shapes without text are left out of Word files, and the layout can differ.
 - Change tracking, macros and working together on one document are not supported.
-- The editing engine, about 30 MB, is downloaded once.
+- On the web, the editing engine, about 30 MB, is downloaded once.
 
 ## Development
 
@@ -48,6 +52,8 @@ npm run test:e2e -- --project=chromium   # tests the build in a browser
 ```
 
 [docs/architecture.md](docs/architecture.md) (in Korean) describes the code. Please report problems as [issues](https://github.com/jwjp/hwpeditor/issues), and remove personal data from documents before attaching them.
+
+The Windows app needs [Rust](https://rustup.rs/) and is built with `npm run desktop:build`. See [docs/releasing.md](docs/releasing.md) for releases.
 
 ## Thanks
 

@@ -4,6 +4,9 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const base = process.env.BASE ?? "/hwpeditor/";
+const out = process.env.OUT ?? "dist";
+// The desktop app brings its own policy and needs no offline copy.
+const desktop = out !== "dist";
 const site = "https://jiwon.io/hwpeditor/";
 const read = (path) => readFileSync(path, "utf8");
 
@@ -11,19 +14,19 @@ const policy = [
   "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
   "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'",
 ].join("; ");
-for (const page of ["dist/index.html", "dist/en/index.html"]) {
+if (!desktop) for (const page of [`${out}/index.html`, `${out}/en/index.html`]) {
   const html = read(page);
   if (!html.includes('<meta charset="utf-8" />')) throw new Error(`${page}: no place for the policy`);
   writeFileSync(page, html.replace('<meta charset="utf-8" />', `$&\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`));
 }
 
-const files = ["", "en/", "theme.js", "icon.svg", "fonts/fonts.json", "fonts/pretendard/ui.css", ...readdirSync("dist/assets").filter((name) => !name.endsWith(".wasm")).map((name) => `assets/${name}`)];
+const files = ["", "en/", "theme.js", "icon.svg", "fonts/fonts.json", "fonts/pretendard/ui.css", ...readdirSync(`${out}/assets`).filter((name) => !name.endsWith(".wasm")).map((name) => `assets/${name}`)];
 const hash = createHash("sha256");
-for (const name of files) hash.update(readFileSync(join("dist", name === "" || name.endsWith("/") ? `${name}index.html` : name)));
-writeFileSync("dist/sw.js", read("scripts/sw.js").replace("__VERSION__", hash.digest("hex").slice(0, 12)).replace("__FILES__", JSON.stringify(files.map((name) => base + name))));
+for (const name of files) hash.update(readFileSync(join(out, name === "" || name.endsWith("/") ? `${name}index.html` : name)));
+if (!desktop) writeFileSync(`${out}/sw.js`, read("scripts/sw.js").replace("__VERSION__", hash.digest("hex").slice(0, 12)).replace("__FILES__", JSON.stringify(files.map((name) => base + name))));
 
 const links = `<xhtml:link rel="alternate" hreflang="ko" href="${site}"/><xhtml:link rel="alternate" hreflang="en" href="${site}en/"/>`;
-writeFileSync("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "en/"].map((path) => `<url><loc>${site}${path}</loc>${links}</url>`).join("\n")}\n</urlset>\n`);
+if (!desktop) writeFileSync(`${out}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "en/"].map((path) => `<url><loc>${site}${path}</loc>${links}</url>`).join("\n")}\n</urlset>\n`);
 
 const packages = ["@rhwp/core", "fflate", "hunspell-wasm", "pretendard", ...["noto-serif-kr", "noto-sans-kr", "nanum-gothic", "nanum-myeongjo", "gowun-batang", "gowun-dodum", "black-han-sans", "jua"].map((name) => `@fontsource/${name}`)];
 const licenses = packages.map((name) => {
@@ -36,5 +39,5 @@ const licenses = packages.map((name) => {
   return `${"=".repeat(80)}\n${name} ${version} (${license})\n${"=".repeat(80)}\n\n${file.join("\n\n")}`;
 });
 const dictionary = `${"=".repeat(80)}\nhunspell-dict-ko 0.7.94 (GPL-3.0)\n${"=".repeat(80)}\n\nThe Korean dictionary for the spelling check is a separate work. Its data files, spell/ko.aff.bin and\nspell/ko.dic.bin, are the unchanged files of the project, compressed with gzip.\nSource: https://github.com/spellcheck-ko/hunspell-dict-ko/tree/0.7.94\nFull text of the GPL: ${site}spell/GPL-3.0.txt\n\n${read("node_modules/dictionary-ko/license")}`;
-writeFileSync("dist/licenses.txt", `한펜 / Hanpen: MIT, see https://github.com/jwjp/hwpeditor\n\nIt includes the following.\n\n${licenses.join("\n\n")}\n\n${dictionary}`);
+writeFileSync(`${out}/licenses.txt`, `한펜 / Hanpen: MIT, see https://github.com/jwjp/hwpeditor\n\nIt includes the following.\n\n${licenses.join("\n\n")}\n\n${dictionary}`);
 console.log(`postbuild: ${files.length} files kept for offline use`);

@@ -3,6 +3,7 @@ import { Editor } from "./editor/editor.ts";
 import { PageView } from "./editor/view.ts";
 import { startEngine } from "./engine/engine.ts";
 import { L } from "./i18n.ts";
+import { installUpdate, isDesktop, onClose, prepareUpdate, showState, startDesktop, startupFile } from "./io/desktop.ts";
 import { Files, baseName } from "./io/files.ts";
 import { dropDraft } from "./io/store.ts";
 import { buildTemplate, type Template } from "./io/templates.ts";
@@ -17,6 +18,7 @@ import { Ruler } from "./ui/ruler.ts";
 import { Toolbar } from "./ui/toolbar.ts";
 import { debounce, h, length } from "./util.ts";
 
+const stays = startDesktop();
 const editor = new Editor();
 const view = new PageView(editor);
 const files = new Files(editor);
@@ -100,6 +102,7 @@ function title() {
   state.textContent = editor.readOnly || (fresh && !editor.dirty) ? "" : editor.dirty ? L("저장 안 됨", "Not saved") : L("저장됨", "Saved");
   state.classList.toggle("dirty", editor.dirty);
   document.title = editor.ready && !app.classList.contains("at-home") ? `${editor.dirty ? "● " : ""}${editor.name || L("제목 없음", "Untitled")} - ${L("한펜", "Hanpen")}` : pageTitle;
+  showState(document.title, editor.ready && editor.dirty);
 }
 const pageTitle = document.title;
 let shownPage = 0;
@@ -296,5 +299,11 @@ inspector.element.hidden = localStorage.getItem("hanpen-inspector") === "0";
 showHome();
 // The engine is fetched in the background once the page stands, so that the first document opens sooner.
 if (!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData) setTimeout(() => void startEngine().catch(() => {}), 1200);
-if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
+if (isDesktop && stays) {
+  onClose(() => files.mayLeave());
+  void startupFile().then(async (handle) => { if (handle) await files.openFile(await handle.getFile(), handle); }).catch((error) => editor.onError(error));
+  setTimeout(() => void prepareUpdate().then((version) => {
+    if (version) toast(L(`새 버전 ${version}을 받았습니다`, `Version ${version} is ready`), { time: 60_000, action: [L("다시 시작해 설치", "Restart to install"), () => void files.mayLeave().then((yes) => { if (yes) void installUpdate().catch((error) => editor.onError(error)); })] });
+  }).catch(console.warn), 8000);
+} else if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
 if (import.meta.env.MODE === "test" || new URLSearchParams(location.search).has("debug")) Object.assign(window, { hanpen: { editor, view, files, commands } });

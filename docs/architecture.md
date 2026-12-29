@@ -49,6 +49,15 @@
 
 브라우저의 IndexedDB(`hanpen`)에 최근 문서 12개와 임시 저장본이, Cache Storage에 앱과 엔진, 써 본 글꼴, 맞춤법 사전이, Local Storage에 맞는 말로 기억한 낱말이 남습니다. 암호가 걸린 문서는 어느 쪽에도 남기지 않습니다.
 
+## Windows 앱
+
+`src-tauri/`의 Tauri 2 앱이 같은 화면을 보여 줍니다. `npm run build:desktop`이 `dist-desktop/`에 만들며, 서비스 워커와 페이지 안의 CSP는 빠집니다(CSP는 `tauri.conf.json`에 있음). `src/io/desktop.ts`가 파일 창과 파일 핸들을 브라우저의 것과 같은 모양으로 바꿔 주므로 나머지 코드는 앱인지 몰라도 됩니다.
+
+- 화면은 사용자가 고른 파일의 표식만 받습니다. 경로를 직접 요청할 수 없고, 쓰기는 `.hwp`와 `.hwpx`만 됩니다.
+- 저장은 옆에 새 파일을 쓴 뒤 이름을 바꾸므로 도중에 꺼져도 원본이 남습니다.
+- 저장하지 않은 내용이 있으면 창을 닫을 때 화면이 묻고 스스로 닫습니다.
+- 창은 설정 파일이 아니라 `lib.rs`에서 만듭니다. 메뉴의 "붙이기"가 클립보드를 읽을 수 있게 하려면 필요합니다.
+
 ## 배포
 
 `main`에 올리면 GitHub Actions가 단위 테스트와 빌드를 하고, 배포할 바로 그 파일을 Chromium, Firefox, WebKit에서 시험한 뒤 GitHub Pages에 올립니다.

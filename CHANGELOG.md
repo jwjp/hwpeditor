@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (2026-12-30)
+
+- Windows 앱. 탐색기에서 문서를 바로 열고, 원래 파일에 저장하며, 새 버전을 스스로 받습니다. A Windows app that opens documents from Explorer, saves to the same file and updates itself.
+
 ## 0.2.0 (2026-12-29)
 
 - 맞춤법 검사, 개인정보 가리기, 문서 비교, 워드(DOCX)와 마크다운으로 저장. Spelling, hiding personal data, comparing, saving as Word and Markdown.

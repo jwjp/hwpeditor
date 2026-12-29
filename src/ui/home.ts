@@ -1,3 +1,4 @@
+import { isDesktop } from "../io/desktop.ts";
 import { supplyFonts } from "../editor/fonts.ts";
 import { L, lang } from "../i18n.ts";
 import type { Files } from "../io/files.ts";
@@ -54,7 +55,7 @@ export class Home {
         h("button", { type: "button", class: "round", "aria-label": L("밝은 화면, 어두운 화면", "Light or dark theme"), onclick: this.onTheme }, icon("moon", 18))),
       h("section", { class: "hero" },
         h("div", { class: "hero-text" }, grid,
-          h("p", {}, L("HWP와 HWPX를 설치 없이 열고, 고치고, 저장합니다. 문서는 이 기기를 떠나지 않습니다.", "Open, edit and save HWP and HWPX without installing anything. Your documents never leave this device.")),
+          h("p", {}, isDesktop ? L("HWP와 HWPX를 열고, 고치고, 저장합니다. 문서는 이 기기를 떠나지 않습니다.", "Open, edit and save HWP and HWPX documents. They never leave this device.") : L("HWP와 HWPX를 설치 없이 열고, 고치고, 저장합니다. 문서는 이 기기를 떠나지 않습니다.", "Open, edit and save HWP and HWPX without installing anything. Your documents never leave this device.")),
           h("div", { class: "hero-actions" },
             h("button", { type: "button", class: "button primary large", onclick: () => void this.files.pick() }, icon("open"), L("문서 열기", "Open a document")),
             h("button", { type: "button", class: "button large", onclick: () => this.create(templates[0]) }, icon("plus"), L("새 문서", "New document"))),

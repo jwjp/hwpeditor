@@ -8,6 +8,7 @@ export default defineConfig({
     __VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.0.0"),
   },
   build: {
+    outDir: process.env.OUT ?? "dist",
     target: "es2023",
     chunkSizeWarningLimit: 2000,
     rolldownOptions: { input: { ko: "index.html", en: "en/index.html" } },

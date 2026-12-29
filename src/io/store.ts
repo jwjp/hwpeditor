@@ -1,3 +1,5 @@
+import { revive } from "./desktop.ts";
+
 // Recent files and unsaved work, kept in this browser only.
 export interface Recent { name: string; time: number; handle: FileSystemFileHandle | null; thumb: string; bytes?: Uint8Array }
 export interface Draft { id: string; name: string; time: number; bytes: Uint8Array; format: "hwp" | "hwpx"; handle: FileSystemFileHandle | null }
@@ -25,7 +27,7 @@ async function run<T>(store: string, mode: IDBTransactionMode, action: (store: I
 
 export async function recents(): Promise<Recent[]> {
   try {
-    return (await run<Recent[]>("recents", "readonly", (store) => store.getAll())).sort((a, b) => b.time - a.time);
+    return (await run<Recent[]>("recents", "readonly", (store) => store.getAll())).map((one) => ({ ...one, handle: revive(one.handle) })).sort((a, b) => b.time - a.time);
   } catch {
     return [];
   }
@@ -47,7 +49,7 @@ export const dropDraft = (id: string = session) => run("drafts", "readwrite", (s
 export async function leftDrafts(): Promise<Draft[]> {
   try {
     const held = new Set((await navigator.locks?.query())?.held?.map(({ name }) => name));
-    return (await run<Draft[]>("drafts", "readonly", (store) => store.getAll())).filter(({ id }) => id !== session && !held.has(`hanpen-${id}`));
+    return (await run<Draft[]>("drafts", "readonly", (store) => store.getAll())).filter(({ id }) => id !== session && !held.has(`hanpen-${id}`)).map((one) => ({ ...one, handle: revive(one.handle) }));
   } catch {
     return [];
   }

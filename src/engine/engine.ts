@@ -1,4 +1,5 @@
 import init, { HwpDocument } from "@rhwp/core";
+import { isDesktop } from "../io/desktop.ts";
 import wasmUrl from "@rhwp/core/rhwp_bg.wasm?url";
 
 const context = document.createElement("canvas").getContext("2d")!;
@@ -16,6 +17,8 @@ let lastFont = "";
  * is full, as in private windows. So it is kept separately, which also makes it work offline.
  */
 async function fetchEngine(): Promise<Response> {
+  // The desktop app has it on the disk already.
+  if (isDesktop) return fetch(wasmUrl);
   const cache = await globalThis.caches?.open("hanpen-engine").catch(() => undefined);
   const kept = await cache?.match(wasmUrl);
   if (kept) return kept;

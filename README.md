@@ -1,6 +1,6 @@
 <p align="center"><img src="public/icon.svg" width="76" alt=""></p>
 <h1 align="center">한펜</h1>
-<p align="center">브라우저에서 HWP와 HWPX를 열고, 고치고, 저장합니다.<br><strong><a href="https://jiwon.io/hwpeditor/">바로 쓰기</a></strong> · <a href="README.en.md">English</a></p>
+<p align="center">브라우저에서 HWP와 HWPX를 열고, 고치고, 저장합니다.<br><strong><a href="https://jiwon.io/hwpeditor/">바로 쓰기</a></strong> · <a href="https://github.com/jwjp/hwpeditor/releases/latest">Windows 앱</a> · <a href="README.en.md">English</a></p>
 
 ![보고서를 고치는 한펜 화면](docs/images/editor.png)
 
@@ -25,6 +25,10 @@
 
 <p><img src="docs/images/find.png" width="49%" alt="어두운 화면에서 낱말을 찾는 모습"> <img src="docs/images/home.png" width="49%" alt="원고지 모양의 첫 화면"></p>
 
+## Windows 앱
+
+[최신 버전](https://github.com/jwjp/hwpeditor/releases/latest)에서 `-setup.exe` 파일을 받아 설치합니다. 기능은 웹과 같고, 탐색기의 "연결 프로그램"에서 한펜(Hanpen)을 골라 문서를 바로 열 수 있습니다. 기본 앱을 마음대로 바꾸지 않으며, 인터넷은 새 버전을 확인할 때만 씁니다. 아직 Windows 코드 서명이 없어 설치할 때 경고가 나올 수 있습니다.
+
 ## 알아 둘 점
 
 - 중요한 문서는 원본을 따로 보관하세요. 한/글과 배치가 조금 다를 수 있고, 한/글에서 다시 열어 보는 시험은 아직 충분하지 않습니다.
@@ -34,7 +38,7 @@
 - 개인정보 가리기는 이름, 주소, 그림 속 글자를 찾지 못합니다. 공개하기 전에 문서를 한 번 더 확인하세요.
 - 워드로 저장하면 글자가 없는 도형은 빠지고, 배치가 달라질 수 있습니다.
 - 변경 내용 추적, 매크로, 공동 편집은 지원하지 않습니다.
-- 처음 한 번은 편집 엔진(약 30MB)을 내려받습니다.
+- 웹에서는 처음 한 번 편집 엔진(약 30MB)을 내려받습니다.
 
 ## 개발
 
@@ -48,6 +52,8 @@ npm run build
 npx playwright install chromium
 npm run test:e2e -- --project=chromium   # 빌드한 결과를 브라우저에서 시험
 ```
+
+Windows 앱은 [Rust](https://rustup.rs/)가 있어야 하며 `npm run desktop:build`로 만듭니다. 배포 절차는 [docs/releasing.md](docs/releasing.md)에 있습니다.
 
 코드 구조와 엔진을 쓸 때 주의할 점은 [docs/architecture.md](docs/architecture.md)에 있습니다. 문제를 발견하면 [이슈](https://github.com/jwjp/hwpeditor/issues)로 알려 주세요. 문서를 첨부할 때는 개인정보를 꼭 지워 주세요.
 

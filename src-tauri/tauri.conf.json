@@ -1,0 +1,63 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hanpen",
+  "version": "0.3.0",
+  "identifier": "io.github.jwjp.hanpen",
+  "build": {
+    "beforeBuildCommand": "npm run build:desktop",
+    "frontendDist": "../dist-desktop"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "create": false,
+        "title": "한펜",
+        "width": 1360,
+        "height": 900,
+        "minWidth": 420,
+        "minHeight": 480,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Hanpen",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "HWP and HWPX editor",
+    "longDescription": "Opens, edits and saves HWP and HWPX documents. Files stay on your device.",
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/installer-hooks.nsh",
+        "languages": [
+          "Korean",
+          "English"
+        ]
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMxRjIyMEU3RjFDNDY1ODkKUldTSlpjVHg1eUR5d1ZKeFU2MkxQUElPZVZXRkdtaWQrMFkwbDBvSEdCVkZxNENNV3pXam43dnAK",
+      "endpoints": [
+        "https://github.com/jwjp/hwpeditor/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
