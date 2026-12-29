@@ -22,7 +22,7 @@ export function parseRows(text: string): string[][] {
   return rows.filter((row) => row.some((value) => value.trim()));
 }
 
-export const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().replace(/^\.+/, "").slice(0, 80);
+export const safeName = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/^[.\s]+/, "").trim().slice(0, 80);
 
 /** One document per row, with the fields named in the first row filled in. */
 export function mergeDocuments(editor: Editor, rows: string[][], base: string): Uint8Array {

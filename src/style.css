@@ -63,6 +63,7 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(-
 .field > span:first-child { font-size: 12px; color: var(--ink-2); }
 .row { display: flex; gap: 10px; align-items: end; }
 .row > * { flex: 1; min-width: 0; }
+.row > select { flex: 1.25; padding-inline: 6px 2px; }
 .row.tight { gap: 6px; align-items: center; }
 .row.tight > .button { flex: none; }
 .row.tight > input { flex: 1; }
@@ -143,8 +144,8 @@ input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(-
 .empty p { font-weight: 600; }
 .empty .button { margin-top: 8px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; }
-.thumb { display: grid; justify-items: center; gap: 4px; padding: 8px; font-size: 12px; color: var(--ink-2); }
-.thumb canvas { width: 140px; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 2px 6px light-dark(#1a25401f, #0008); }
+.thumb { flex: none; display: grid; align-content: start; justify-items: center; gap: 4px; padding: 8px; font-size: 12px; color: var(--ink-2); }
+.thumb canvas { width: 140px; height: auto; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 2px 6px light-dark(#1a25401f, #0008); }
 .thumb:hover canvas { box-shadow: 0 0 0 2px var(--line-strong); }
 .thumb.on canvas { box-shadow: 0 0 0 2px var(--blue); }
 .thumb.on { color: var(--blue); font-weight: 650; }
@@ -305,7 +306,8 @@ blockquote { margin: 0; padding: 8px 12px; background: var(--sunken); border-rad
 /* Start page */
 
 .home { overflow-y: auto; background: var(--chrome); --cell: clamp(42px, 7.2vw, 92px); --pitch: calc(var(--cell) * 1.24); --rule: light-dark(#e9a99c, #64372e); }
-.home > .back { position: fixed; z-index: 2; top: 14px; right: 18px; }
+.masthead { display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 clamp(16px, 6vw, 96px); }
+.masthead strong { margin-left: -5px; font-size: 18px; }
 .hero { position: relative; padding: 0 clamp(16px, 6vw, 96px); }
 .hero-text { position: relative; }
 /* Three rows of a manuscript sheet, ruled across the whole width. The text sits in its cells. */

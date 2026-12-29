@@ -36,6 +36,7 @@ export class Home {
   private files: Files;
   private create: (template: Template) => void;
   onBack: (() => void) | null = null;
+  onTheme = () => {};
   constructor(files: Files, create: (template: Template) => void) {
     this.files = files;
     this.create = create;
@@ -46,7 +47,11 @@ export class Home {
     const grid = h("h1", { "aria-label": L("한글 문서를 바로 고치다", "Edit HWP anywhere") }, ...words.map((word, row) => h("span", { class: "grid-row", "aria-hidden": "true" }, ...[...word].map((char, index) => h("span", { style: { animationDelay: `${(row * word.length + index) * 45}ms` } }, char === " " ? "" : char)))));
     const list = h("div", { class: "recents" });
     void supplyFonts(["고운바탕"]).catch(() => {});
+    const language = h("a", { href: L(`${import.meta.env.BASE_URL}en/`, import.meta.env.BASE_URL), hreflang: L("en", "ko"), lang: L("en", "ko") }, L("English", "한국어"));
     this.element.replaceChildren(
+      h("header", { class: "masthead" }, seal(30), h("strong", {}, L("한펜", "Hanpen")), h("span", { class: "grow" }),
+        this.onBack && h("button", { type: "button", class: "button small", onclick: this.onBack }, L("문서로 돌아가기", "Back to the document")), language,
+        h("button", { type: "button", class: "round", "aria-label": L("밝은 화면, 어두운 화면", "Light or dark theme"), onclick: this.onTheme }, icon("moon", 18))),
       h("section", { class: "hero" },
         h("div", { class: "hero-text" }, grid,
           h("p", {}, L("HWP와 HWPX를 설치 없이 열고, 고치고, 저장합니다. 문서는 이 기기를 떠나지 않습니다.", "Open, edit and save HWP and HWPX without installing anything. Your documents never leave this device.")),
@@ -58,9 +63,8 @@ export class Home {
       h("section", { class: "shelf" }, h("h2", {}, L("서식으로 시작하기", "Start from a template")),
         h("div", { class: "templates" }, ...templates.map((template) => h("button", { type: "button", class: "template", onclick: () => this.create(template) }, sketch(template), h("strong", {}, template.name), h("small", {}, template.note))))),
       list,
-      h("footer", {}, h("a", { href: L(`${import.meta.env.BASE_URL}en/`, import.meta.env.BASE_URL), hreflang: L("en", "ko") }, L("English", "한국어")), h("a", { href: "https://github.com/jwjp/hwpeditor" }, "GitHub"), h("a", { href: "https://jiwon.io/officeviewer/" }, L("읽기 전용 뷰어 Officeview", "Officeview, the read-only viewer")), h("span", {}, L("한글과컴퓨터와 관련이 없는 오픈소스 프로젝트입니다.", "An open-source project, not affiliated with Hancom."))),
+      h("footer", {}, h("a", { href: "https://github.com/jwjp/hwpeditor" }, "GitHub"), h("a", { href: "https://jiwon.io/officeviewer/" }, L("읽기 전용 뷰어 Officeview", "Officeview, the read-only viewer")), h("span", {}, L("한글과컴퓨터와 관련이 없는 오픈소스 프로젝트입니다.", "An open-source project, not affiliated with Hancom."))),
     );
-    if (this.onBack) this.element.prepend(h("button", { type: "button", class: "button back", onclick: this.onBack }, icon("close", 16), L("문서로 돌아가기", "Back to the document")));
     const [drafts, files] = await Promise.all([leftDrafts(), recents()]);
     const refresh = () => void this.show();
     list.replaceChildren(

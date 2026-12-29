@@ -129,9 +129,33 @@ export class Files {
       if (!report.hasBytes()) throw new Error(L("이 형식으로 저장할 수 없습니다", "It cannot be saved in this format"));
       if (count) toast(L(`이 형식이 담지 못하는 내용이 ${count}개 있습니다. 원본을 함께 보관하세요.`, `${count} item(s) cannot be stored in this format. Keep the original as well.`), { kind: "error" });
       const bytes = report.takeBytes();
-      return format === "hwpx" && !password ? cleanHwpx(bytes) : bytes;
+      if (password) return bytes;
+      return format === "hwpx" ? cleanHwpx(bytes) : this.steadyHwp(bytes);
     } finally {
       report.free();
+    }
+  }
+
+  /**
+   * New text can leave line positions in a HWP file that move its page breaks. If that happens, the
+   * document takes the way through HWPX, where the wrong positions can be left out.
+   */
+  private steadyHwp(bytes: Uint8Array): Uint8Array {
+    const pages = this.editor.doc.pageCount;
+    const count = (file: Uint8Array) => {
+      const copy = new HwpDocument(file);
+      try { return copy.pageCount(); } finally { copy.free(); }
+    };
+    try {
+      if (count(bytes) === pages) return bytes;
+      const copy = new HwpDocument(cleanHwpx(this.editor.doc.raw.exportHwpx()));
+      try {
+        const better = copy.exportHwp();
+        return count(better) === pages ? better : bytes;
+      } finally { copy.free(); }
+    } catch (error) {
+      console.warn(error);
+      return bytes;
     }
   }
 

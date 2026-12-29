@@ -1,6 +1,6 @@
 import { L } from "../i18n.ts";
 import { h } from "../util.ts";
-import { icon, type IconName } from "./icons.ts";
+import { icon, isIcon, type IconName } from "./icons.ts";
 
 /** What gets the keyboard back after a popover or dialog closes. */
 export const home = { focus: () => {} };
@@ -173,7 +173,7 @@ export function check(label: string, checked: boolean, onchange?: (checked: bool
 }
 /** A row of buttons of which one or none is chosen. */
 export function segments<T>(value: T | undefined, options: [T, IconName | string, string][], onchange: (value: T) => void) {
-  return h("div", { class: "segments", role: "group" }, ...options.map(([key, face, label]) => h("button", { type: "button", title: label, "aria-label": label, "aria-pressed": String(key === value), onclick: () => onchange(key) }, /^[a-zA-Z]{3,}$/.test(face) ? icon(face as IconName, 18) : face)));
+  return h("div", { class: "segments", role: "group" }, ...options.map(([key, face, label]) => h("button", { type: "button", title: label, "aria-label": label, "aria-pressed": String(key === value), onclick: () => onchange(key) }, isIcon(face) ? icon(face, 18) : face)));
 }
 
 const COLORS = [

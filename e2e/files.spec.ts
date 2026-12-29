@@ -17,18 +17,21 @@ for (const [format, item] of [["hwpx", "HWPX로 저장"], ["hwp", "HWP로 저장
   });
 }
 
-test("keeps the number of pages of a long document", async ({ app, page }) => {
-  await app.start();
-  await app.read((editor) => editor.type(Array.from({ length: 220 }, (_, index) => `${index + 1}번째 문단입니다.`).join("\n")));
-  const pages = await app.read((editor) => editor.doc.pageCount);
-  expect(pages).toBeGreaterThan(4);
-  const { name, bytes } = await app.save("HWPX로 저장");
-  await app.open(name, bytes);
-  await expect.poll(() => app.read((editor) => editor.format)).toBe("hwpx");
-  await app.ready();
-  expect(await app.read((editor) => editor.doc.pageCount)).toBe(pages);
-  await expect(page.locator(".status")).toContainText(`/ ${pages}쪽`);
-});
+for (const [format, item] of [["hwpx", "HWPX로 저장"], ["hwp", "HWP로 저장"]] as const) {
+  test(`keeps the pages of a long ${format} document`, async ({ app, page }) => {
+    await app.start();
+    const text = "국민의 모든 자유와 권리는 국가안전보장 질서유지 또는 공공복리를 위하여 필요한 경우에 한하여 법률로써 제한할 수 있으며 ".repeat(4);
+    await page.evaluate((lines) => (window as never as { hanpen: { editor: { type(text: string): void } } }).hanpen.editor.type(lines), Array<string>(120).fill(text).join("\n"));
+    const pages = await app.read((editor) => editor.doc.pageCount);
+    expect(pages).toBeGreaterThan(10);
+    const { name, bytes } = await app.save(item);
+    await app.open(name, bytes);
+    await expect.poll(() => app.read((editor) => editor.canUndo)).toBe(false);
+    await app.ready();
+    expect(await app.read((editor) => editor.doc.pageCount)).toBe(pages);
+    await expect(page.locator(".status")).toContainText(`/ ${pages}쪽`);
+  });
+}
 
 test("asks for the password", async ({ app, page }) => {
   await app.start();
@@ -59,6 +62,11 @@ test("fills in forms, one or many", async ({ app, page }) => {
   await page.locator(".panel").getByLabel("이름").fill("홍길동");
   await page.keyboard.press("Tab");
   await expect.poll(app.text).toContain("홍길동");
+  // More than one letter typed into a field stays in it.
+  await app.read((editor) => { const [field] = editor.doc.fields(); const pos = editor.doc.posOfField(field); editor.select({ ...pos, o: pos.o + 3 }); });
+  await page.locator(".ime").focus();
+  await page.keyboard.type(" Kim");
+  expect(await app.read((editor) => editor.doc.fields()[0].value)).toBe("홍길동 Kim");
   await page.getByRole("button", { name: "여러 벌 만들기" }).click();
   await page.locator("dialog textarea").fill("이름\n김하나\n이두리");
   const waiting = page.waitForEvent("download");
@@ -108,7 +116,8 @@ for (const theme of ["light", "dark"]) {
     await expect(page.locator(".template").first()).toBeVisible();
     await page.waitForTimeout(900);
     expect(await violationsOf(page)).toEqual([]);
-    await app.start("보고서");
+    await page.locator(".template", { hasText: "보고서" }).click();
+    await app.ready();
     await page.locator('.rail [data-panel="find"]').click();
     for (const tab of ["글자", "문단", "쪽"]) {
       await page.getByRole("tab", { name: tab }).click();
@@ -124,4 +133,20 @@ test("fits a phone", async ({ app, page }) => {
   await expect(page.locator(".inspector")).toBeHidden();
   await page.locator('.rail [data-panel="outline"]').click();
   await expect(page.locator(".panel")).toBeInViewport();
+});
+
+test("works offline after the first visit", async ({ app, page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "The others cannot be taken offline together with their service workers here");
+  await app.start();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+    while (!(await (await caches.open("hanpen-engine")).keys()).length) await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+  await page.waitForTimeout(500);
+  await context.setOffline(true);
+  await app.start("Blank", "en/");
+  await page.keyboard.type("offline");
+  expect(await app.text()).toContain("offline");
+  // Fonts that were not needed before may be missing now.
+  app.errors.length = 0;
 });

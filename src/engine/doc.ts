@@ -115,8 +115,30 @@ export class Doc {
 
   // Text
 
+  /** Lets text at the edge of a form field go into the field, where it would otherwise land behind it. */
+  private intoField<T>({ ctx, p, o }: Pos, run: () => T): T {
+    const { raw } = this;
+    let active = false;
+    if (ctx.t === "body" || ctx.t === "cell") {
+      const at = this.toText(ctx, p, o);
+      const path = ctx.t === "cell" ? pathOf(ctx.path, p) : "";
+      const { inField } = parse<{ inField: boolean }>(ctx.t === "body" ? raw.getFieldInfoAt(ctx.sec, p, at) : raw.getFieldInfoAtByPath(ctx.sec, ctx.para, path, at));
+      if (inField) {
+        active = true;
+        if (ctx.t === "body") raw.setActiveField(ctx.sec, p, at);
+        else raw.setActiveFieldByPath(ctx.sec, ctx.para, path, at);
+      }
+    }
+    try {
+      return run();
+    } finally {
+      if (active) raw.clearActiveField();
+    }
+  }
+
   /** Inserts text without paragraph breaks. */
-  insert({ ctx, p, o }: Pos, text: string): Pos {
+  insert(pos: Pos, text: string): Pos { return this.intoField(pos, () => this.insertHere(pos, text)); }
+  private insertHere({ ctx, p, o }: Pos, text: string): Pos {
     switch (ctx.t) {
       case "body": this.raw.insertTextLogical(ctx.sec, p, o, text); break;
       case "cell": this.raw.replaceTextAtCellCaretByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o, 0, text); break;
@@ -130,13 +152,14 @@ export class Doc {
    * Replaces `count` characters. In long documents the engine can skip moving the rest of the text
    * between pages; then this returns true and `settle` has to follow.
    */
-  replaceFast({ ctx, p, o }: Pos, count: number, text: string): boolean {
+  replaceFast(pos: Pos, count: number, text: string): boolean { return this.intoField(pos, () => this.replaceHere(pos, count, text)); }
+  private replaceHere({ ctx, p, o }: Pos, count: number, text: string): boolean {
     // The quick way takes 8 characters at most and no tabs.
     if (ctx.t === "body" && count <= 8 && [...text].length <= 8 && !/[\t\n]/.test(text) && this.raw.getLogicalLength(ctx.sec, p) === this.raw.getParagraphLength(ctx.sec, p)) {
       return parse<{ documentPaginationPending?: boolean }>(this.raw.replaceBodyTextLocal(ctx.sec, p, o, count, text)).documentPaginationPending === true;
     }
     if (count) this.remove({ ctx, a: { p, o }, b: { p, o: o + count } });
-    if (text) this.insert({ ctx, p, o }, text);
+    if (text) this.insertHere({ ctx, p, o }, text);
     return false;
   }
   settle() { this.raw.flushDeferredPagination(); }

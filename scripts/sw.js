@@ -20,14 +20,14 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== location.origin || url.pathname.endsWith(".wasm")) return;
   if (request.mode === "navigate") {
     // The newest page when online; it names its files by content, so old and new never mix.
-    event.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname, { cacheName: SHELL })) ?? caches.match(new URL("./", location).pathname)));
+    event.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname, { cacheName: SHELL, ignoreVary: true })) ?? caches.match(new URL("./", location).pathname, { ignoreVary: true })));
   } else if (url.pathname.includes("/assets/") || url.pathname.includes("/fonts/")) {
     event.respondWith((async () => {
-      const kept = await caches.match(request);
+      const kept = await caches.match(request, { ignoreVary: true });
       if (kept) return kept;
       const answer = await fetch(request);
       if (answer.ok && url.pathname.includes("/fonts/")) (await caches.open(FONTS)).put(request, answer.clone());
       return answer;
     })());
-  } else event.respondWith(fetch(request).catch(async () => (await caches.match(request)) ?? Response.error()));
+  } else event.respondWith(fetch(request).catch(async () => (await caches.match(request, { ignoreVary: true })) ?? Response.error()));
 });

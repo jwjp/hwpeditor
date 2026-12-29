@@ -47,6 +47,8 @@ const commands = makeCommands(shell);
 const toolbar = new Toolbar(editor, commands);
 const start = new Home(files, (template) => void create(template));
 
+start.onTheme = shell.theme;
+
 // Top
 
 const nameInput = h("input", { class: "doc-name", type: "text", "aria-label": L("문서 이름", "Document name"), spellcheck: false, onchange: () => { editor.name = nameInput.value.trim(); editor.handle = null; title(); }, onkeydown: (event: KeyboardEvent) => { if (event.key === "Enter") { event.preventDefault(); home.focus(); } } });
@@ -94,12 +96,14 @@ function title() {
   nameInput.value = baseName(editor.name) || "";
   nameInput.placeholder = L("제목 없음", "Untitled");
   badge.textContent = editor.format.toUpperCase();
-  state.textContent = editor.readOnly ? "" : editor.dirty ? L("저장 안 됨", "Not saved") : L("저장됨", "Saved");
+  state.textContent = editor.readOnly || (fresh && !editor.dirty) ? "" : editor.dirty ? L("저장 안 됨", "Not saved") : L("저장됨", "Saved");
   state.classList.toggle("dirty", editor.dirty);
   document.title = editor.ready && !app.classList.contains("at-home") ? `${editor.dirty ? "● " : ""}${editor.name || L("제목 없음", "Untitled")} - ${L("한펜", "Hanpen")}` : pageTitle;
 }
 const pageTitle = document.title;
 let shownPage = 0;
+/** A new document that was never saved. */
+let fresh = false;
 function status() {
   if (!editor.ready) return;
   pageButton.textContent = L(`${shownPage + 1} / ${editor.doc.pageCount}쪽`, `Page ${shownPage + 1} of ${editor.doc.pageCount}`);
@@ -138,7 +142,8 @@ const refresh = () => (queued ||= requestAnimationFrame(() => {
 // The page of the caret after it moved, and the visible one after scrolling.
 editor.on("selection", () => { shownPage = editor.caretRect?.pageIndex ?? view.page; refresh(); count(); });
 editor.on("content", () => { refresh(); count(); });
-editor.on("saved", title);
+editor.on("saved", () => { fresh = false; title(); });
+editor.on("document", () => (fresh = false));
 view.onZoom = () => { status(); ruler.draw(); };
 view.onPage = () => { shownPage = view.page; status(); panels.mark(); ruler.draw(); };
 view.onContext = (event) => openMenu({ x: event.clientX, y: event.clientY }, commands.context());
@@ -181,6 +186,7 @@ async function create(template: Template) {
     await startEngine((part) => files.progress(part));
     void dropDraft();
     editor.open(buildTemplate(template), template.id === "blank" ? "" : template.name);
+    fresh = true;
     files.onOpened();
   } catch (error) {
     editor.onError(error);
@@ -211,7 +217,7 @@ function palette() {
   let at = 0;
   const show = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const found = all.filter(({ label, menu, id }) => words.every((word) => `${label} ${menu} ${id}`.toLowerCase().includes(word)));
+    const found = all.filter(({ label, menu, id }) => words.every((word) => `${label} ${menu} ${id}`.toLowerCase().includes(word))).sort((a, b) => Number(b.label.toLowerCase().startsWith(words[0] ?? "")) - Number(a.label.toLowerCase().startsWith(words[0] ?? "")));
     at = Math.max(0, Math.min(at, found.length - 1));
     list.replaceChildren(...(found.length ? found.map((one, index) => h("button", { type: "button", role: "option", "aria-selected": String(index === at), disabled: commands.state(one.off), onclick: () => { element.close(); one.run(); } }, one.icon ? icon(one.icon, 18) : h("span", { class: "lead" }), h("span", {}, one.label), h("small", {}, one.menu), one.keys && h("kbd", {}, keyLabel(one.keys)))) : [h("p", { class: "hint" }, L("맞는 명령이 없습니다", "No matching command"))]));
     list.children[at]?.scrollIntoView({ block: "nearest" });

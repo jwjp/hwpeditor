@@ -24,6 +24,7 @@ const paths = {
   formula: "M14 4c-2 0-2.800.8-3.200 3L9 14c-.4 2-1.200 2.500-3 2.500M6.500 8.500h7", eye: "M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5ZM10 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z", lock: "M4.500 9h11v7.500h-11ZM7 9V6.500a3 3 0 0 1 6 0V9", grid: "M3 3h6v6H3ZM11 3h6v6h-6ZM3 11h6v6H3ZM11 11h6v6h-6Z", drop: "M10 3v9.500M6 8.500l4 4 4-4M3.500 14v3h13v-3",
 } as const;
 export type IconName = keyof typeof paths;
+export const isIcon = (name: string): name is IconName => Object.hasOwn(paths, name);
 
 export function icon(name: IconName, size = 20): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
