@@ -180,7 +180,7 @@ export async function editLink(editor: Editor) {
 }
 
 const EQUATIONS: [string, string][] = [
-  ["a over b", "a over b"], ["x^2", "x^{2}"], ["x_1", "x_{1}"], ["√x", "sqrt {x}"], ["∛x", "root {3} of {x}"], ["Σ", "sum _{k=1} ^{n} {a_k}"], ["∫", "int _{a} ^{b} {f(x) dx}"], ["lim", "lim _{x -> 0} {f(x)}"],
+  ["a/b", "a over b"], ["x^2", "x^{2}"], ["x_1", "x_{1}"], ["√x", "sqrt {x}"], ["∛x", "root {3} of {x}"], ["Σ", "sum _{k=1} ^{n} {a_k}"], ["∫", "int _{a} ^{b} {f(x) dx}"], ["lim", "lim _{x -> 0} {f(x)}"],
   ["( )", "left ( {a over b} right )"], ["행렬", "{pmatrix{a & b # c & d}}"], ["경우", "{cases{x & (x >= 0) # -x & (x < 0)}}"], ["≤", "<="], ["≥", ">="], ["≠", "!="], ["±", "+-"], ["×", "times"], ["÷", "div"], ["∞", "inf"], ["→", "->"],
   ["α", "alpha"], ["β", "beta"], ["γ", "gamma"], ["θ", "theta"], ["λ", "lambda"], ["μ", "mu"], ["π", "pi"], ["σ", "sigma"], ["ω", "omega"], ["Δ", "DELTA"], ["벡터", "vec {a}"], ["평균", "bar {x}"], ["미분", "{dy} over {dx}"],
 ];

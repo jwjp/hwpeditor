@@ -60,11 +60,12 @@ export class Home {
             h("button", { type: "button", class: "button large", onclick: () => this.create(templates[0]) }, icon("plus"), L("새 문서", "New document"))),
           h("small", {}, L("파일을 이 화면에 끌어다 놓아도 됩니다. HWP, HWPX, HML, PDF", "You can also drop a file anywhere. HWP, HWPX, HML, PDF"))),
       ),
+      list,
       h("section", { class: "shelf" }, h("h2", {}, L("서식으로 시작하기", "Start from a template")),
         h("div", { class: "templates" }, ...templates.map((template) => h("button", { type: "button", class: "template", onclick: () => this.create(template) }, sketch(template), h("strong", {}, template.name), h("small", {}, template.note))))),
-      list,
       h("footer", {}, h("a", { href: "https://github.com/jwjp/hwpeditor" }, "GitHub"), h("a", { href: "https://jiwon.io/officeviewer/" }, L("읽기 전용 뷰어 Officeview", "Officeview, the read-only viewer")), h("span", {}, L("한글과컴퓨터와 관련이 없는 오픈소스 프로젝트입니다.", "An open-source project, not affiliated with Hancom."))),
     );
+    this.element.scrollTop = 0;
     const [drafts, files] = await Promise.all([leftDrafts(), recents()]);
     const refresh = () => void this.show();
     list.replaceChildren(
