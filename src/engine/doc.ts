@@ -164,6 +164,37 @@ export class Doc {
   }
   settle() { this.raw.flushDeferredPagination(); }
 
+  /**
+   * Paragraphs that start a page although the page before has room for them, counted from the end of
+   * their section so that they stay the same while text before them changes.
+   */
+  earlyStarts(): string[] {
+    const found: string[] = [];
+    const pages = this.pages();
+    for (let page = 1; page < pages.length; page++) {
+      const { sectionIndex: sec, columns } = pages[page];
+      const before = pages[page - 1];
+      if (before.sectionIndex !== sec || (columns?.length ?? 1) > 1 || !before.footerArea) continue;
+      const { para } = parse<{ para?: number }>(this.raw.getPositionOfPage(page));
+      if (!para) continue;
+      const ctx: Ctx = { t: "body", sec };
+      const first = this.caretRect({ ctx, p: para, o: 0 });
+      const last = this.caretRect({ ctx, p: para - 1, o: this.paraLength(ctx, para - 1) });
+      if (first?.pageIndex !== page || last?.pageIndex !== page - 1) continue;
+      if (before.footerArea.y - last.y - last.height * 1.7 > first.height * 2.5) found.push(`${sec}:${this.paraCount(ctx) - para}`);
+    }
+    return found;
+  }
+  /**
+   * Lays out a section from scratch. The engine takes the stored line positions as page starts, also
+   * where they are out of date; a change of the margins is what makes it forget them.
+   */
+  layOut(sec: number) {
+    const page = parse<{ marginLeft: number }>(this.raw.getPageDef(sec));
+    done(this.raw.setPageDef(sec, J({ ...page, marginLeft: page.marginLeft + 2000 })));
+    done(this.raw.setPageDef(sec, J(page)));
+  }
+
   remove({ ctx, a, b }: Range): Pos {
     const at = { ctx, ...a };
     if (!comparePlace(a, b)) return at;

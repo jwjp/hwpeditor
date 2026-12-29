@@ -19,7 +19,7 @@ export interface Rect { pageIndex: number; x: number; y: number; width: number; 
 export interface PageInfo {
   pageIndex: number; pageNumber?: number; width: number; height: number; sectionIndex: number;
   marginLeft: number; marginRight: number; bodyLeft: number; bodyRight: number; marginTop: number; marginBottom: number;
-  columns?: { x: number; width: number }[];
+  columns?: { x: number; width: number }[]; footerArea?: { y: number };
 }
 
 /** A table, addressed by a path to its first cell. */

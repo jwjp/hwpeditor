@@ -8,6 +8,8 @@ const J = JSON.stringify;
 const NONE = 0xffffffff;
 /** The engine keeps 100 snapshots and drops older ones by itself. */
 const UNDO_LIMIT = 48;
+/** Longer documents would stop for too long while their pages are put in order. */
+const TIDY_PAGES = 40;
 
 interface Selection { anchor: Pos; focus: Pos }
 interface Snapshot { id: number; selection: Selection; label: string }
@@ -46,6 +48,8 @@ export class Editor {
   private mergeTime = 0;
   private preferredX = -1;
   private settleTimer = 0;
+  private tidyTimer = 0;
+  private knownStarts: Set<string> | null = null;
   private busy = 0;
   private composing: { at: Pos; size: number } | null = null;
   private listeners = new Map<Topic, Set<() => void>>();
@@ -61,7 +65,9 @@ export class Editor {
 
   open(raw: HwpDocument, name: string, options: { handle?: FileSystemFileHandle | null; format?: "hwp" | "hwpx"; password?: string; dirty?: boolean } = {}) {
     clearTimeout(this.settleTimer);
+    clearTimeout(this.tidyTimer);
     this.settleTimer = 0;
+    this.knownStarts = null;
     const old = this.doc;
     this.doc = new Doc(raw);
     old?.raw.free();
@@ -72,6 +78,7 @@ export class Editor {
     this.password = options.password;
     this.readOnly = false;
     this.dirty = options.dirty ?? false;
+    window.setTimeout(() => { if (this.doc.raw === raw) this.learnStarts(); }, 400);
     this.undoStack = [];
     this.redoStack = [];
     this.mergeKey = "";
@@ -132,9 +139,40 @@ export class Editor {
     this.redoStack.forEach(({ id }) => this.doc.raw.discardSnapshot(id));
     this.redoStack = [];
   }
+  private learnStarts() {
+    if (this.knownStarts || this.dirty || this.doc.pageCount > TIDY_PAGES) return;
+    try { this.knownStarts = new Set(this.doc.earlyStarts()); } catch (error) { console.warn(error); }
+  }
+  /**
+   * After text grew over the end of a page, the engine keeps the old start of the next one, which
+   * leaves a page with a line or two. Such pages are filled again once the typing pauses.
+   */
+  private tidy() {
+    const known = this.knownStarts;
+    if (!known || this.readOnly || this.busy) return;
+    if (this.composing) return this.tidyLater();
+    this.settle();
+    if (this.doc.pageCount > TIDY_PAGES) return;
+    try {
+      const sections = new Set(this.doc.earlyStarts().filter((start) => !known.has(start)).map((start) => Number(start.split(":")[0])));
+      if (!sections.size) return;
+      sections.forEach((sec) => this.doc.layOut(sec));
+      // What is left has other reasons, such as page breaks and lines that stay together.
+      this.doc.earlyStarts().forEach((start) => known.add(start));
+      this.version++;
+      this.emit("content");
+      this.emit("selection");
+    } catch (error) { console.warn(error); }
+  }
+  private tidyLater() {
+    clearTimeout(this.tidyTimer);
+    if (this.knownStarts) this.tidyTimer = window.setTimeout(() => this.tidy(), 1000);
+  }
+
   private changed() {
     this.version++;
     this.dirty = true;
+    this.tidyLater();
     this.emit("content");
     this.emit("selection");
   }
