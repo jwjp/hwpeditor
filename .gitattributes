@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.hwp binary
+*.hwpx binary
+*.png binary

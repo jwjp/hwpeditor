@@ -1,0 +1,390 @@
+import type { Editor } from "../editor/editor.ts";
+import type { PageView } from "../editor/view.ts";
+import { done, pathOf } from "../engine/doc.ts";
+import type { ObjectRef, Pos } from "../engine/types.ts";
+import { L } from "../i18n.ts";
+import { HU_PER_PX, clamp, colorToHex, h, hexToColor, length, mmToHu } from "../util.ts";
+import { check, closePopover, colorButton, dialog, field, home, numberInput, segments, textInput, toast } from "./kit.ts";
+
+const J = JSON.stringify;
+const inFlow = (pos: Pos) => pos.ctx.t === "body" || pos.ctx.t === "cell";
+
+function needsFlow(editor: Editor) {
+  if (inFlow(editor.caret)) return true;
+  toast(L("본문이나 표 안에서 쓸 수 있습니다", "This works in the text or in a table"));
+  return false;
+}
+
+// Insert
+
+export function tablePicker(editor: Editor): HTMLElement {
+  const label = h("p", { class: "hint" }, L("표 크기를 고르세요", "Choose a size"));
+  const cells: HTMLElement[] = [];
+  const paint = (row: number, col: number) => {
+    cells.forEach((cell, index) => cell.classList.toggle("on", Math.floor(index / 10) <= row && index % 10 <= col));
+    label.textContent = L(`${row + 1}줄 × ${col + 1}칸`, `${row + 1} × ${col + 1}`);
+  };
+  for (let index = 0; index < 80; index++) {
+    const row = Math.floor(index / 10), col = index % 10;
+    cells.push(h("button", { type: "button", tabIndex: index ? -1 : 0, "aria-label": L(`${row + 1}줄 ${col + 1}칸`, `${row + 1} by ${col + 1}`), onpointerenter: () => paint(row, col), onfocus: () => paint(row, col), onclick: () => {
+      closePopover();
+      insertTable(editor, row + 1, col + 1);
+      home.focus();
+    }, onkeydown: (event: KeyboardEvent) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 10, ArrowUp: -10 }[event.key];
+      if (step) { event.preventDefault(); cells[index + step]?.focus(); }
+    } }));
+  }
+  return h("div", { class: "table-picker" }, h("div", { class: "grid" }, ...cells), label);
+}
+
+export function insertTable(editor: Editor, rowCount: number, colCount: number) {
+  if (!needsFlow(editor)) return;
+  editor.change(L("표 넣기", "Insert table"), () => {
+    const { ctx, p, o } = editor.collapsed ? editor.caret : editor.doc.remove(editor.range);
+    if (ctx.t === "body") {
+      const { paraIdx, controlIdx } = JSON.parse(editor.doc.raw.createTableEx(J({ sectionIdx: ctx.sec, paraIdx: p, charOffset: o, rowCount, colCount }))) as { paraIdx: number; controlIdx: number };
+      editor.select({ ctx: { t: "cell", sec: ctx.sec, para: paraIdx, path: [{ controlIndex: controlIdx, cellIndex: 0, cellParaIndex: 0 }] }, p: 0, o: 0 });
+    } else if (ctx.t === "cell") {
+      const { cellPath } = done(editor.doc.raw.createTableInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o, J({ rowCount, colCount }))) as { cellPath?: { controlIndex: number; cellIndex: number; cellParaIndex: number }[] };
+      if (cellPath) editor.select({ ctx: { t: "cell", sec: ctx.sec, para: ctx.para, path: cellPath }, p: 0, o: 0 });
+    }
+  });
+}
+
+export async function insertImages(editor: Editor, files: File[], at: Pos | null) {
+  if (!needsFlow(editor)) return;
+  for (const file of files) {
+    let blob: Blob = file;
+    let bitmap: ImageBitmap;
+    try {
+      bitmap = await createImageBitmap(file);
+    } catch {
+      toast(L(`‘${file.name}’을 그림으로 읽을 수 없습니다`, `“${file.name}” is not a picture that can be read`), { kind: "error" });
+      continue;
+    }
+    // Hangul reads these; the others are turned into PNG.
+    let extension = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/bmp": "bmp" }[file.type];
+    if (!extension) {
+      const canvas = h("canvas", { width: bitmap.width, height: bitmap.height });
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+      blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), "image/png"));
+      extension = "png";
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    editor.change(L("그림 넣기", "Insert picture"), () => {
+      const pos = at ?? (editor.collapsed ? editor.caret : editor.doc.remove(editor.range));
+      const { ctx, p, o } = pos;
+      if (ctx.t !== "body" && ctx.t !== "cell") return;
+      const info = editor.doc.pages()[clamp(editor.doc.caretRect(pos)?.pageIndex ?? 0, 0, editor.doc.pageCount - 1)];
+      let room = info.columns?.[0]?.width ?? info.bodyRight - info.bodyLeft;
+      if (ctx.t === "cell") {
+        const table = editor.doc.tableAt(ctx);
+        const cell = table && editor.doc.cells(table).find(({ cellIdx }) => cellIdx === table.cell);
+        if (cell) room = cell.w - 14;
+      }
+      const scale = Math.min(1, room / bitmap.width, (info.height * 0.6) / bitmap.height);
+      const width = Math.round(bitmap.width * scale * HU_PER_PX), height = Math.round(bitmap.height * scale * HU_PER_PX);
+      if (ctx.t === "body") {
+        const { paraIdx, controlIdx } = done(editor.doc.raw.insertPictureEx(J({ sectionIdx: ctx.sec, paraIdx: p, charOffset: o, width, height, naturalWidthPx: bitmap.width, naturalHeightPx: bitmap.height, extension, description: file.name }), bytes));
+        editor.doc.raw.setPictureProperties(ctx.sec, paraIdx ?? p, controlIdx ?? 0, J({ treatAsChar: true }));
+        editor.select({ ctx, p: paraIdx ?? p, o: Math.min(o + 1, editor.doc.paraLength(ctx, paraIdx ?? p)) });
+      } else {
+        const path = pathOf(ctx.path, p);
+        const { controlIdx } = done(editor.doc.raw.insertPictureInCell(ctx.sec, ctx.para, o, path, bytes, width, height, bitmap.width, bitmap.height, extension, file.name));
+        editor.doc.raw.setCellPicturePropertiesByPath(ctx.sec, ctx.para, path, controlIdx ?? 0, J({ treatAsChar: true }));
+        editor.select({ ctx, p, o: Math.min(o + 1, editor.doc.paraLength(ctx, p)) });
+      }
+    });
+    bitmap.close();
+  }
+}
+export function pickImages(editor: Editor) {
+  const input = h("input", { type: "file", accept: "image/*", multiple: true, onchange: () => void insertImages(editor, [...(input.files ?? [])], null) });
+  input.click();
+}
+
+export type ShapeKind = "rectangle" | "roundrect" | "ellipse" | "line" | "arrow" | "textbox";
+export function insertShape(editor: Editor, view: PageView, kind: ShapeKind) {
+  const { ctx, p } = editor.caret;
+  if (ctx.t !== "body") return toast(L("도형은 본문에 캐럿을 두고 넣으세요", "Place the caret in the text to add a shape"));
+  const rect = editor.caretRect;
+  editor.change(L("도형 넣기", "Insert shape"), () => {
+    const flat = kind === "line" || kind === "arrow";
+    const width = mmToHu(kind === "textbox" ? 70 : 45), height = flat ? 0 : mmToHu(kind === "textbox" ? 25 : 30);
+    const { paraIdx, controlIdx } = done(editor.doc.raw.createShapeControl(J({
+      sectionIdx: ctx.sec, paraIdx: p, charOffset: editor.caret.o, width, height, horzOffset: Math.round((rect?.x ?? 120) * HU_PER_PX), vertOffset: Math.round(((rect?.y ?? 120) + 24) * HU_PER_PX),
+      treatAsChar: false, textWrap: kind === "textbox" ? "TopAndBottom" : "InFrontOfText", shapeType: kind,
+    })));
+    if (!flat) editor.doc.raw.setShapeProperties(ctx.sec, paraIdx ?? p, controlIdx ?? 0, J({ borderColor: hexToColor("#2443a8"), borderWidth: 85, ...(kind === "textbox" ? {} : { fillType: "solid", fillBgColor: hexToColor("#e9edf8") }) }));
+    if (kind === "textbox") return editor.select({ ctx: { t: "cell", sec: ctx.sec, para: paraIdx ?? p, path: [{ controlIndex: controlIdx ?? 0, cellIndex: 0, cellParaIndex: 0 }] }, p: 0, o: 0 });
+    for (const page of [rect?.pageIndex ?? 0, (rect?.pageIndex ?? 0) + 1]) {
+      const object = page < editor.doc.pageCount ? editor.doc.objects(page).find((one) => one.type !== "table" && one.para === (paraIdx ?? p) && one.ctl === controlIdx && !one.path.length) : undefined;
+      if (object) return editor.selectObject(object);
+    }
+  });
+  view.focus();
+}
+
+const linkTarget = ({ ctx, p }: Pos) => (ctx.t === "body"
+  ? { section: ctx.sec, para: p, cellPath: [] as number[][] }
+  : ctx.t === "cell" ? { section: ctx.sec, para: ctx.para, cellPath: ctx.path.map((step, index) => [step.controlIndex, step.cellIndex, index === ctx.path.length - 1 ? p : step.cellParaIndex]) } : null);
+interface LinkInfo { start: number; end: number; uri?: string; fieldId: number }
+function linkAt(editor: Editor): LinkInfo | undefined {
+  const { ctx, p, o } = editor.caret;
+  const target = linkTarget(editor.caret);
+  if (!target) return undefined;
+  const at = editor.doc.toText(ctx, p, o);
+  return (JSON.parse(editor.doc.raw.getHyperlinkContext(J(target))) as { links: LinkInfo[] }).links.find(({ start, end }) => at >= start && at <= end);
+}
+
+export async function editLink(editor: Editor) {
+  if (!needsFlow(editor)) return;
+  const old = linkAt(editor);
+  const { ctx, a, b } = editor.range;
+  if (a.p !== b.p) return toast(L("링크는 한 문단 안에서 만들 수 있습니다", "A link has to stay in one paragraph"));
+  const uri = textInput(old?.uri ?? "", { placeholder: "https://", required: true, inputMode: "url" });
+  const text = textInput(editor.doc.textOf(editor.range), { placeholder: L("비우면 주소를 표시합니다", "Empty shows the address") });
+  let remove = false;
+  const address = await dialog({
+    title: L("링크", "Link"),
+    body: h("div", {}, field(L("주소", "Address"), uri), !old && editor.collapsed && field(L("표시할 글", "Text"), text)),
+    ok: old ? L("바꾸기", "Change") : L("넣기", "Insert"),
+    extra: old && h("button", { class: "button", formNoValidate: true, onclick: () => (remove = true) }, L("링크 지우기", "Remove link")),
+    read: () => {
+      if (remove) return "-";
+      const value = uri.value.trim();
+      const full = /^[a-z][a-z\d+.-]*:/i.test(value) ? value : /^[^\s@]+@[^\s@]+\.\w+$/.test(value) ? `mailto:${value}` : `https://${value}`;
+      if (/^(https?|mailto|tel|ftp):/i.test(full)) return full;
+      toast(L("웹, 메일, 전화 주소만 넣을 수 있습니다", "Only web, mail and phone addresses work"), { kind: "error" });
+      return undefined;
+    },
+  });
+  if (!address) return;
+  editor.change(L("링크", "Link"), () => {
+    const target = linkTarget(editor.caret)!;
+    if (old) {
+      if (remove) editor.doc.raw.removeHyperlinkEx(J({ target, fieldId: old.fieldId, restoreFormatting: true }));
+      else editor.doc.raw.updateHyperlinkEx(J({ target, fieldId: old.fieldId, uri: address }));
+      return;
+    }
+    let to = b.o;
+    if (editor.collapsed) {
+      const shown = text.value || address.replace(/^mailto:/, "");
+      editor.doc.insert({ ctx, ...a }, shown);
+      to = a.o + length(shown);
+    }
+    editor.doc.raw.insertHyperlinkEx(J({ target, start: editor.doc.toText(ctx, a.p, a.o), end: editor.doc.toText(ctx, a.p, to), uri: address }));
+    editor.select({ ctx, p: a.p, o: Math.min(to, editor.doc.paraLength(ctx, a.p)) });
+  });
+}
+
+const EQUATIONS: [string, string][] = [
+  ["a over b", "a over b"], ["x^2", "x^{2}"], ["x_1", "x_{1}"], ["√x", "sqrt {x}"], ["∛x", "root {3} of {x}"], ["Σ", "sum _{k=1} ^{n} {a_k}"], ["∫", "int _{a} ^{b} {f(x) dx}"], ["lim", "lim _{x -> 0} {f(x)}"],
+  ["( )", "left ( {a over b} right )"], ["행렬", "{pmatrix{a & b # c & d}}"], ["경우", "{cases{x & (x >= 0) # -x & (x < 0)}}"], ["≤", "<="], ["≥", ">="], ["≠", "!="], ["±", "+-"], ["×", "times"], ["÷", "div"], ["∞", "inf"], ["→", "->"],
+  ["α", "alpha"], ["β", "beta"], ["γ", "gamma"], ["θ", "theta"], ["λ", "lambda"], ["μ", "mu"], ["π", "pi"], ["σ", "sigma"], ["ω", "omega"], ["Δ", "DELTA"], ["벡터", "vec {a}"], ["평균", "bar {x}"], ["미분", "{dy} over {dx}"],
+];
+export async function editEquation(editor: Editor, object: ObjectRef | null) {
+  if (!object && !needsFlow(editor)) return;
+  if (!object && editor.ctx.t !== "body") return toast(L("새 수식은 본문에 넣을 수 있습니다", "New equations can be added to the main text"));
+  const props = object ? (editor.doc.objectProps(object) as { script: string; fontSize: number; color: number }) : { script: "", fontSize: Number(editor.charProps.fontSize ?? 1000), color: 0 };
+  const preview = h("div", { class: "equation-preview" });
+  let color = props.color;
+  const draw = () => {
+    let svg = "";
+    try { svg = script.value.trim() ? editor.doc.raw.renderEquationPreview(script.value, 2200, 0) : ""; } catch { /* Not finished yet. */ }
+    const image = svg && new Image();
+    if (image) image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    preview.replaceChildren(image || h("span", {}, L("미리 보기", "Preview")));
+  };
+  const script = h("textarea", { rows: 3, value: props.script, spellcheck: false, required: true, placeholder: "x = {-b +- sqrt {b^2 -4ac}} over {2a}", oninput: draw });
+  const size = numberInput(props.fontSize / 100, { min: 4, max: 100, unit: "pt" });
+  const palette = h("div", { class: "symbols small" }, ...EQUATIONS.map(([face, code]) => h("button", { type: "button", title: code, onclick: () => {
+    const before = script.value.slice(0, script.selectionStart);
+    script.setRangeText(`${before && !/\s$/.test(before) ? " " : ""}${code} `, script.selectionStart, script.selectionEnd, "end");
+    script.focus();
+    draw();
+  } }, face)));
+  const swatch = h("span", {});
+  const paint = () => swatch.replaceChildren(colorButton(colorToHex(color), L("색", "Color"), null, (next) => { color = hexToColor(next!); paint(); }));
+  paint();
+  draw();
+  const result = await dialog({ title: L("수식", "Equation"), wide: true, body: h("div", {}, preview, script, palette, h("div", { class: "row" }, field(L("크기", "Size"), size), field(L("색", "Color"), swatch))), ok: object ? L("바꾸기", "Change") : L("넣기", "Insert"), read: () => ({ script: script.value.trim(), fontSize: Math.round(size.number * 100), color }) });
+  if (!result) return;
+  editor.change(L("수식", "Equation"), () => {
+    if (object) return editor.doc.setObjectProps(object, result);
+    const { ctx, p, o } = editor.collapsed ? editor.caret : editor.doc.remove(editor.range);
+    done(editor.doc.raw.insertEquation(ctx.sec, p, o, result.script, result.fontSize, result.color));
+    editor.select({ ctx, p, o: Math.min(o + 1, editor.doc.paraLength(ctx, p)) });
+  });
+}
+
+const SYMBOLS: [string, string][] = [
+  [L("공문", "Office"), "※○●◎□■◇◆△▲▽▼☆★◁▷◀▶♤♣☎☏☞☜✓✔✕✗【】「」『』〔〕《》〈〉‘’“”·…―‥々〃¶§†‡№㈜℡㉿"], [L("번호", "Numbers"), "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅰⅱⅲⅳⅴ㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭㉮㉯㉰㉱㉲㉳㉴㉵㉶㉷㉸㉹㉺㉻"],
+  [L("수학", "Math"), "±×÷≠≤≥≒≡∞∴∵∠⊥⌒∂∇√∽∝∫∬∈∋⊆⊇⊂⊃∪∩∧∨¬⇒⇔∀∃∮∑∏"], [L("화살표", "Arrows"), "→←↑↓↔↕↗↘↙↖⇒⇐⇑⇓⇔➔➜➤"], [L("단위", "Units"), "℃℉°′″‰％￦＄￥￡€㎕㎖㎗ℓ㎘㏄㎣㎤㎥㎦㎜㎝㎞㎟㎠㎡㎢㏊㎍㎎㎏㏏㎈㎉㏈㎧㎨㎐㎑㎒㎓Ω㎾㎿"], [L("그리스", "Greek"), "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω"],
+];
+export function symbolPicker(editor: Editor): HTMLElement {
+  const grid = h("div", { class: "symbols" });
+  const show = (set: string) => grid.replaceChildren(...[...set].map((char) => h("button", { type: "button", onclick: () => { editor.type(char); } }, char)));
+  const tabs = h("div", { class: "tabs" }, ...SYMBOLS.map(([name, set], index) => h("button", { type: "button", "aria-pressed": String(!index), onclick: (event: Event) => {
+    tabs.querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button === event.currentTarget)));
+    show(set);
+  } }, name)));
+  show(SYMBOLS[0][1]);
+  return h("div", { class: "symbol-picker" }, tabs, grid);
+}
+
+export async function insertField(editor: Editor) {
+  if (!needsFlow(editor)) return;
+  const guide = textInput(L("이곳을 누르고 입력하세요", "Click here to type"), { required: true });
+  const name = textInput("");
+  const memo = textInput("");
+  if (!(await dialog({ title: L("누름틀 넣기", "Insert form field"), body: h("div", {}, field(L("안내문", "Prompt"), guide, L("값이 없을 때 빨간 글씨로 보입니다", "Shown in red while the field is empty")), field(L("필드 이름", "Field name"), name, L("왼쪽 ‘양식’ 창에서 값을 채울 때 보입니다", "Shown in the Form panel")), field(L("도움말", "Help"), memo)), ok: L("넣기", "Insert") }))) return;
+  editor.change(L("누름틀", "Form field"), () => {
+    const { ctx, p, o } = editor.collapsed ? editor.caret : editor.doc.remove(editor.range);
+    const at = editor.doc.toText(ctx, p, o);
+    if (ctx.t === "body") done(editor.doc.raw.insertClickHereField(ctx.sec, p, at, guide.value, memo.value, name.value || guide.value, true));
+    else if (ctx.t === "cell") done(editor.doc.raw.insertClickHereFieldByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), at, guide.value, memo.value, name.value || guide.value, true));
+  });
+}
+
+export async function insertBookmark(editor: Editor) {
+  if (editor.ctx.t !== "body") return toast(L("책갈피는 본문에 넣을 수 있습니다", "Bookmarks can be added to the main text"));
+  const name = textInput(editor.doc.textOf(editor.range).slice(0, 30), { required: true });
+  if (!(await dialog({ title: L("책갈피 넣기", "Add bookmark"), body: field(L("이름", "Name"), name), ok: L("넣기", "Add") }))) return;
+  const { ctx, a } = editor.range;
+  editor.change(L("책갈피", "Bookmark"), () => done(editor.doc.raw.addBookmark(ctx.sec, a.p, editor.doc.toText(ctx, a.p, a.o), name.value)));
+}
+
+export async function insertMemo(editor: Editor): Promise<boolean> {
+  if (!needsFlow(editor)) return false;
+  if (editor.collapsed) {
+    const word = editor.wordAt(editor.caret);
+    if (word.a.o === word.b.o) { toast(L("메모를 달 글을 먼저 고르세요", "Select the text for the note first")); return false; }
+    editor.select({ ctx: word.ctx, ...word.b }, { ctx: word.ctx, ...word.a });
+  }
+  const { ctx, a, b } = editor.range;
+  if (a.p !== b.p) { toast(L("메모는 한 문단 안에서 달 수 있습니다", "A note has to stay in one paragraph")); return false; }
+  const author = textInput(localStorage.getItem("hanpen-author") ?? "", { placeholder: L("이름", "Name") });
+  const text = h("textarea", { rows: 4, required: true });
+  if (!(await dialog({ title: L("메모", "Note"), body: h("div", {}, h("blockquote", {}, editor.doc.textOf(editor.range).slice(0, 120)), field(L("내용", "Text"), text), field(L("작성자", "Author"), author)), ok: L("달기", "Add") }))) return false;
+  localStorage.setItem("hanpen-author", author.value);
+  return !!editor.change(L("메모", "Note"), () => {
+    const from = editor.doc.toText(ctx, a.p, a.o), to = editor.doc.toText(ctx, a.p, b.o);
+    const json = J({ author: author.value || L("나", "Me"), text: text.value });
+    return ctx.t === "cell" ? done(editor.doc.raw.insertMemoByPath(ctx.sec, ctx.para, pathOf(ctx.path, a.p), from, to, json)) : done(editor.doc.raw.insertMemo(ctx.sec, a.p, from, to, json));
+  });
+}
+
+export function insertNote(editor: Editor, end: boolean) {
+  if (!needsFlow(editor)) return;
+  editor.change(end ? L("미주", "Endnote") : L("각주", "Footnote"), () => {
+    const { ctx, p, o } = editor.collapsed ? editor.caret : { ctx: editor.ctx, ...editor.range.b };
+    const { raw } = editor.doc;
+    if (ctx.t === "body") {
+      const { controlIdx } = done(end ? raw.insertEndnote(ctx.sec, p, editor.doc.toText(ctx, p, o)) : raw.insertFootnote(ctx.sec, p, editor.doc.toText(ctx, p, o)));
+      const note = { t: "note", sec: ctx.sec, para: p, ctl: controlIdx ?? 0 } as const;
+      editor.select({ ctx: note, p: 0, o: editor.doc.paraLength(note, 0) });
+    } else if (ctx.t === "cell") {
+      const path = pathOf(ctx.path, p);
+      done(end ? raw.insertEndnoteByPath(ctx.sec, ctx.para, path, editor.doc.toText(ctx, p, o)) : raw.insertFootnoteByPath(ctx.sec, ctx.para, path, editor.doc.toText(ctx, p, o)));
+    }
+  });
+}
+
+export async function insertCompose(editor: Editor, kind: "overlap" | "ruby") {
+  if (!needsFlow(editor)) return;
+  const { ctx, a } = editor.range;
+  const main = textInput(editor.doc.textOf(editor.range).replace(/\n/g, "").slice(0, 40), { required: true });
+  const ruby = textInput("", { required: kind === "ruby", placeholder: L("위에 작게 놓을 글", "Small text above") });
+  let shape = 1;
+  const shapes: [number, string, string][] = [[0, "—", L("모양 없음", "None")], [1, "○", L("원", "Circle")], [2, "●", L("검은 원", "Filled circle")], [3, "□", L("사각형", "Square")], [4, "■", L("검은 사각형", "Filled square")], [5, "△", L("삼각형", "Triangle")]];
+  const holder = h("span", {});
+  const paint = () => holder.replaceChildren(segments(shape, shapes, (next) => { shape = next; paint(); }));
+  paint();
+  if (!(await dialog({ title: kind === "ruby" ? L("덧말", "Ruby text") : L("글자 겹치기", "Combine characters"), body: h("div", {}, field(kind === "ruby" ? L("본말", "Text") : L("겹칠 글자", "Characters"), main), kind === "ruby" ? field(L("덧말", "Ruby"), ruby) : field(L("모양", "Shape"), holder)), ok: L("넣기", "Insert") }))) return;
+  editor.change(L("덧말, 글자 겹치기", "Combined text"), () => {
+    if (!editor.collapsed) editor.doc.remove(editor.range);
+    const at = editor.doc.toText(ctx, a.p, a.o);
+    const { raw } = editor.doc;
+    const json = kind === "ruby" ? J({ mainText: main.value, rubyText: ruby.value, below: false, styleId: null }) : J({ text: main.value, shape, innerSize: -2, overlap: true });
+    if (ctx.t === "body") done(kind === "ruby" ? raw.insertRuby(ctx.sec, a.p, at, json) : raw.insertCharOverlap(ctx.sec, a.p, at, json));
+    else if (ctx.t === "cell") done(kind === "ruby" ? raw.insertRubyByPath(ctx.sec, ctx.para, pathOf(ctx.path, a.p), at, json) : raw.insertCharOverlapByPath(ctx.sec, ctx.para, pathOf(ctx.path, a.p), at, json));
+    editor.select({ ctx, p: a.p, o: Math.min(a.o + 1, editor.doc.paraLength(ctx, a.p)) });
+  });
+}
+
+// Tables
+
+export async function splitCells(editor: Editor) {
+  const { table } = editor;
+  if (!table) return;
+  const rows = numberInput(1, { min: 1, max: 50, step: 1 });
+  const cols = numberInput(2, { min: 1, max: 50, step: 1 });
+  const same = check(L("줄 높이를 같게", "Equal heights"), true);
+  if (!(await dialog({ title: L("셀 나누기", "Split cells"), body: h("div", {}, h("div", { class: "row" }, field(L("줄", "Rows"), rows), field(L("칸", "Columns"), cols)), same), ok: L("나누기", "Split") }))) return;
+  const cell = editor.doc.cells(table).find(({ cellIdx }) => cellIdx === table.cell);
+  const { r0, c0, r1, c1 } = editor.block ?? { r0: cell!.row, c0: cell!.col, r1: cell!.row, c1: cell!.col };
+  editor.change(L("셀 나누기", "Split cells"), () => {
+    const path = J(table.path);
+    if (r0 === r1 && c0 === c1) editor.doc.raw.splitTableCellIntoByPath(table.sec, table.para, path, r0, c0, rows.number, cols.number, same.input.checked, false);
+    else editor.doc.raw.splitTableCellsInRangeByPath(table.sec, table.para, path, r0, c0, r1, c1, rows.number, cols.number, same.input.checked);
+    editor.selectBlock(null);
+  });
+}
+
+export async function tableFormula(editor: Editor) {
+  const { table } = editor;
+  if (!table || table.cell < 0) return;
+  if (table.path.length > 1) return toast(L("표 안의 표에서는 계산식을 쓸 수 없습니다", "Formulas do not work in nested tables"));
+  const formula = textInput("=SUM(ABOVE)", { required: true, spellcheck: false });
+  const quick = h("div", { class: "chips" }, ...["=SUM(ABOVE)", "=SUM(LEFT)", "=AVG(ABOVE)", "=PRODUCT(LEFT)", "=A1+B1"].map((text) => h("button", { type: "button", onclick: () => (formula.value = text) }, text)));
+  if (!(await dialog({ title: L("계산식", "Formula"), body: h("div", {}, field(L("식", "Formula"), formula, L("셀은 A1, B2처럼 씁니다. 위쪽은 ABOVE, 왼쪽은 LEFT입니다.", "Cells are A1, B2 and so on; ABOVE and LEFT mean the cells next to it.")), quick), ok: L("계산", "Calculate") }))) return;
+  const cell = editor.doc.cells(table).find(({ cellIdx }) => cellIdx === table.cell)!;
+  editor.change(L("계산식", "Formula"), () => {
+    const result = done(editor.doc.raw.evaluateTableFormulaEx(J({ sectionIdx: table.sec, parentParaIdx: table.para, controlIdx: table.path[0].controlIndex, targetRow: cell.row, targetCol: cell.col, formula: formula.value, writeResult: true })));
+    return result;
+  });
+}
+
+// Document
+
+export async function documentInfo(editor: Editor) {
+  const { raw } = editor.doc;
+  const old = JSON.parse(raw.getDocumentSummary()) as Record<string, string>;
+  const inputs = { title: textInput(old.title), subject: textInput(old.subject), author: textInput(old.author), keywords: textInput(old.keywords), comments: h("textarea", { rows: 2, value: old.comments ?? "" }) };
+  const text = (JSON.parse(raw.getTextFileUnicode() || '""') as string | { text?: string });
+  const plain = typeof text === "string" ? text : text.text ?? "";
+  const facts: [string, string][] = [
+    [L("쪽", "Pages"), String(editor.doc.pageCount)], [L("구역", "Sections"), String(editor.doc.sectionCount)],
+    [L("글자(공백 포함)", "Characters"), length(plain.replace(/[\r\n]/g, "")).toLocaleString()], [L("글자(공백 제외)", "Without spaces"), length(plain.replace(/\s/g, "")).toLocaleString()],
+    [L("낱말", "Words"), plain.split(/\s+/).filter(Boolean).length.toLocaleString()], [L("원고지 200자", "200-character sheets"), String(Math.ceil(length(plain.replace(/[\r\n]/g, "")) / 200))],
+  ];
+  const ok = await dialog({
+    title: L("문서 정보", "Document details"), wide: true,
+    body: h("div", { class: "columns" }, h("div", {}, field(L("제목", "Title"), inputs.title), field(L("주제", "Subject"), inputs.subject), field(L("지은이", "Author"), inputs.author), field(L("키워드", "Keywords"), inputs.keywords), field(L("설명", "Comments"), inputs.comments)),
+      h("dl", { class: "facts" }, ...facts.flatMap(([name, value]) => [h("dt", {}, name), h("dd", {}, value)]))),
+  });
+  if (!ok) return;
+  const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]));
+  if (Object.entries(values).some(([key, value]) => value !== (old[key] ?? ""))) editor.change(L("문서 정보", "Document details"), () => raw.setDocumentSummary(J(values)));
+}
+
+export async function askNewPassword(editor: Editor) {
+  const one = textInput("", { type: "password", autocomplete: "new-password", minLength: 5 });
+  const two = textInput("", { type: "password", autocomplete: "new-password" });
+  const result = await dialog({
+    title: L("문서 암호", "Document password"),
+    body: h("div", {}, h("p", {}, editor.password ? L("비워 두면 암호를 없앱니다.", "Leave empty to remove the password.") : L("다음에 저장할 때부터 적용됩니다. 잊으면 되찾을 수 없습니다.", "It applies from the next save on. It cannot be recovered.")), field(L("새 암호 (5자 이상)", "New password (5 or more)"), one), field(L("다시 입력", "Repeat"), two)),
+    read: () => {
+      if (one.value === two.value) return { password: one.value || undefined };
+      toast(L("두 암호가 다릅니다", "The passwords differ"), { kind: "error" });
+      return undefined;
+    },
+  });
+  if (!result) return;
+  editor.password = result.password;
+  editor.dirty = true;
+  editor.emit("saved");
+  toast(result.password ? L("저장하면 암호가 걸립니다", "The password applies when you save") : L("저장하면 암호가 없어집니다", "Saving removes the password"));
+}

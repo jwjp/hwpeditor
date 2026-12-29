@@ -1,0 +1,441 @@
+import type { HwpDocument } from "@rhwp/core";
+import { length } from "../util.ts";
+import type { Cell, CellBlock, CaretRect, CharProps, Ctx, Field, Hit, HitTest, Memo, ObjectRef, PageInfo, ParaProps, Pos, Range, Rect, Step, Style, TableRef } from "./types.ts";
+
+const J = JSON.stringify;
+const parse = <T>(json: string): T => JSON.parse(json) as T;
+/** Marks the caret places that objects take up in the text of a paragraph. */
+export const OBJECT = "\uFFFC";
+
+interface Done { ok?: boolean; error?: string; message?: string; charOffset?: number; logicalOffset?: number; paraIdx?: number; cellParaIndex?: number; cellParaIdx?: number; hfParaIndex?: number; fnParaIndex?: number; controlIdx?: number }
+function done(json: string): Done {
+  const result = parse<Done>(json);
+  if (result.ok === false) throw new Error(result.message ?? result.error ?? "The engine refused the change");
+  return result;
+}
+
+export const sameCtx = (a: Ctx, b: Ctx) => J(a) === J(b);
+export const comparePlace = (a: { p: number; o: number }, b: { p: number; o: number }) => a.p - b.p || a.o - b.o;
+
+/** Path JSON of paragraph `p` in a cell. */
+export const pathOf = (path: Step[], p = 0) => J(path.map((step, index) => (index === path.length - 1 ? { ...step, cellParaIndex: p } : step)));
+const firstPara = (path: Step[]) => path.map((step, index) => (index === path.length - 1 ? { ...step, cellParaIndex: 0 } : step));
+
+/** One set of editing calls for the body, cells, text boxes, headers, footers and notes. */
+export class Doc {
+  readonly raw: HwpDocument;
+  constructor(raw: HwpDocument) { this.raw = raw; }
+
+  // Pages
+
+  pages = () => parse<PageInfo[]>(this.raw.getAllPageInfo());
+  get pageCount() { return this.raw.pageCount(); }
+  get sectionCount() { return this.raw.getSectionCount(); }
+
+  // Paragraph lists
+
+  paraCount(ctx: Ctx): number {
+    switch (ctx.t) {
+      case "body": return this.raw.getParagraphCount(ctx.sec);
+      case "cell": return this.raw.getCellParagraphCountByPath(ctx.sec, ctx.para, pathOf(ctx.path));
+      case "hf": return parse<{ paraCount: number }>(this.raw.getHeaderFooterParaInfo(ctx.sec, ctx.header, ctx.apply, 0)).paraCount;
+      case "note": return this.noteTexts(ctx).length;
+    }
+  }
+
+  private noteTexts(ctx: Ctx & { t: "note" }) {
+    return parse<{ texts: string[] }>(this.raw.getFootnoteInfo(ctx.sec, ctx.para, ctx.ctl)).texts;
+  }
+
+  /** Length in caret places. */
+  paraLength(ctx: Ctx, p: number): number {
+    switch (ctx.t) {
+      case "body": return this.raw.getLogicalLength(ctx.sec, p);
+      case "cell": return this.raw.getCellLogicalLengthByPath(ctx.sec, ctx.para, pathOf(ctx.path, p));
+      case "hf": return parse<{ charCount: number }>(this.raw.getHeaderFooterParaInfo(ctx.sec, ctx.header, ctx.apply, p)).charCount;
+      case "note": return length(this.noteTexts(ctx)[p] ?? "");
+    }
+  }
+
+  /** The characters of a paragraph, one entry for each caret place. */
+  chars(ctx: Ctx, p: number): string[] {
+    switch (ctx.t) {
+      case "body": {
+        const text = [...this.raw.getTextRange(ctx.sec, p, 0, this.raw.getParagraphLength(ctx.sec, p))];
+        const size = this.raw.getLogicalLength(ctx.sec, p);
+        if (size === text.length) return text;
+        const all = Array<string>(size).fill(OBJECT);
+        text.forEach((char, index) => (all[this.raw.textToLogicalOffset(ctx.sec, p, index + 1) - 1] = char));
+        return all;
+      }
+      case "cell": {
+        const path = pathOf(ctx.path, p);
+        const size = this.raw.getCellLogicalLengthByPath(ctx.sec, ctx.para, path);
+        const count = this.raw.getCellParagraphLengthByPath(ctx.sec, ctx.para, path);
+        if (size === count) return [...this.raw.getTextInCellByPath(ctx.sec, ctx.para, path, 0, count)];
+        return Array.from({ length: size }, (_, index) => this.raw.getTextAtCellCaretByPath(ctx.sec, ctx.para, path, index, 1) || OBJECT);
+      }
+      case "hf": return [...parse<{ text: string }>(this.raw.getHeaderFooterParaInfo(ctx.sec, ctx.header, ctx.apply, p)).text];
+      case "note": return [...(this.noteTexts(ctx)[p] ?? "")];
+    }
+  }
+
+  /** Formatting calls count characters only, without the objects between them. */
+  toText(ctx: Ctx, p: number, o: number): number {
+    if (ctx.t === "body") return this.raw.logicalToTextOffset(ctx.sec, p, o);
+    if (ctx.t !== "cell") return o;
+    const path = pathOf(ctx.path, p);
+    if (this.raw.getCellLogicalLengthByPath(ctx.sec, ctx.para, path) === this.raw.getCellParagraphLengthByPath(ctx.sec, ctx.para, path)) return o;
+    return this.chars(ctx, p).slice(0, o).filter((char) => char !== OBJECT).length;
+  }
+  fromText(ctx: Ctx, p: number, offset: number): number {
+    if (ctx.t === "body") return this.raw.textToLogicalOffset(ctx.sec, p, offset);
+    if (ctx.t !== "cell") return offset;
+    let seen = 0;
+    const chars = this.chars(ctx, p);
+    for (let index = 0; index < chars.length; index++) {
+      if (chars[index] !== OBJECT && seen++ === offset) return index;
+    }
+    return chars.length;
+  }
+
+  caretRect(pos: Pos, page = 0): CaretRect | null {
+    const { ctx, p, o } = pos;
+    try {
+      switch (ctx.t) {
+        case "body": return parse(this.raw.getCursorRect(ctx.sec, p, o));
+        case "cell": return parse(this.raw.getCursorRectByPathNear(ctx.sec, ctx.para, pathOf(ctx.path, p), o, page));
+        case "hf": return parse(this.raw.getCursorRectInHeaderFooter(ctx.sec, ctx.header, ctx.apply, p, o, page));
+        case "note": return parse(this.raw.getCursorRectInNote(ctx.sec, ctx.para, ctx.ctl, p, o));
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  // Text
+
+  /** Inserts text without paragraph breaks. */
+  insert({ ctx, p, o }: Pos, text: string): Pos {
+    switch (ctx.t) {
+      case "body": this.raw.insertTextLogical(ctx.sec, p, o, text); break;
+      case "cell": this.raw.replaceTextAtCellCaretByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o, 0, text); break;
+      case "hf": this.raw.insertTextInHeaderFooter(ctx.sec, ctx.header, ctx.apply, p, o, text); break;
+      case "note": this.raw.insertTextInFootnote(ctx.sec, ctx.para, ctx.ctl, p, o, text); break;
+    }
+    return { ctx, p, o: o + length(text) };
+  }
+
+  /**
+   * Replaces `count` characters. In long documents the engine can skip moving the rest of the text
+   * between pages; then this returns true and `settle` has to follow.
+   */
+  replaceFast({ ctx, p, o }: Pos, count: number, text: string): boolean {
+    if (ctx.t === "body" && this.raw.getLogicalLength(ctx.sec, p) === this.raw.getParagraphLength(ctx.sec, p)) {
+      return parse<{ documentPaginationPending?: boolean }>(this.raw.replaceBodyTextLocal(ctx.sec, p, o, count, text)).documentPaginationPending === true;
+    }
+    if (count) this.remove({ ctx, a: { p, o }, b: { p, o: o + count } });
+    if (text) this.insert({ ctx, p, o }, text);
+    return false;
+  }
+  settle() { this.raw.flushDeferredPagination(); }
+
+  remove({ ctx, a, b }: Range): Pos {
+    const at = { ctx, ...a };
+    if (!comparePlace(a, b)) return at;
+    switch (ctx.t) {
+      case "body": done(this.raw.deleteRangeLogical(ctx.sec, a.p, a.o, b.p, b.o)); break;
+      case "cell": done(this.raw.deleteRangeInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path), a.p, a.o, b.p, b.o)); break;
+      case "hf": done(this.raw.replaceRangeInHeaderFooter(ctx.sec, ctx.header, ctx.apply, a.p, a.o, b.p, b.o, "")); break;
+      case "note": {
+        const cut = (p: number, from: number, to: number) => to > from && done(this.raw.deleteTextInFootnote(ctx.sec, ctx.para, ctx.ctl, p, from, to - from));
+        if (a.p === b.p) cut(a.p, a.o, b.o);
+        else {
+          cut(b.p, 0, b.o);
+          for (let p = b.p; p > a.p; p--) {
+            if (p < b.p) cut(p, 0, this.paraLength(ctx, p));
+            if (p === a.p + 1) cut(a.p, a.o, this.paraLength(ctx, a.p));
+            done(this.raw.mergeParagraphInFootnote(ctx.sec, ctx.para, ctx.ctl, p));
+          }
+        }
+      }
+    }
+    return at;
+  }
+
+  split({ ctx, p, o }: Pos): Pos {
+    switch (ctx.t) {
+      case "body": done(this.raw.splitParagraph(ctx.sec, p, o)); break;
+      case "cell": done(this.raw.splitParagraphInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o)); break;
+      case "hf": done(this.raw.splitParagraphInHeaderFooter(ctx.sec, ctx.header, ctx.apply, p, o)); break;
+      case "note": done(this.raw.splitParagraphInFootnote(ctx.sec, ctx.para, ctx.ctl, p, o)); break;
+    }
+    return { ctx, p: p + 1, o: 0 };
+  }
+
+  /** Joins a paragraph to the one before it. */
+  merge(ctx: Ctx, p: number): Pos {
+    const o = this.paraLength(ctx, p - 1);
+    switch (ctx.t) {
+      case "body": done(this.raw.mergeParagraph(ctx.sec, p)); break;
+      case "cell": done(this.raw.mergeParagraphInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p))); break;
+      case "hf": done(this.raw.mergeParagraphInHeaderFooter(ctx.sec, ctx.header, ctx.apply, p)); break;
+      case "note": done(this.raw.mergeParagraphInFootnote(ctx.sec, ctx.para, ctx.ctl, p)); break;
+    }
+    return { ctx, p: p - 1, o };
+  }
+
+  textOf({ ctx, a, b }: Range): string {
+    const lines: string[] = [];
+    for (let p = a.p; p <= b.p; p++) {
+      lines.push(this.chars(ctx, p).slice(p === a.p ? a.o : 0, p === b.p ? b.o : undefined).filter((char) => char !== OBJECT).join(""));
+    }
+    return lines.join("\n");
+  }
+
+  selectionRects({ ctx, a, b }: Range, page: number): Rect[] {
+    try {
+      switch (ctx.t) {
+        case "body": return parse(this.raw.getSelectionRects(ctx.sec, a.p, a.o, b.p, b.o));
+        case "cell": return parse(this.raw.getSelectionRectsInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path), a.p, a.o, b.p, b.o));
+        case "hf": return parse(this.raw.getSelectionRectsInHeaderFooter(ctx.sec, ctx.header, ctx.apply, page, a.p, a.o, b.p, b.o));
+        case "note": {
+          const { pageNum, footnoteIndex } = parse<{ pageNum: number; footnoteIndex: number }>(this.raw.getNoteEditInfo(ctx.sec, ctx.para, ctx.ctl));
+          return parse(this.raw.getSelectionRectsInFootnote(pageNum, footnoteIndex, a.p, a.o, b.p, b.o));
+        }
+      }
+    } catch {
+      return [];
+    }
+  }
+
+  // Formatting
+
+  charProps({ ctx, p, o }: Pos): CharProps {
+    const at = this.toText(ctx, p, o);
+    try {
+      switch (ctx.t) {
+        case "body": return parse(this.raw.getCharPropertiesAt(ctx.sec, p, at));
+        case "cell": return parse(this.raw.getCellCharPropertiesAtByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), at));
+        case "hf": return parse(this.raw.getCharPropertiesInHeaderFooter(ctx.sec, ctx.header, ctx.apply, p, at));
+        case "note": return {};
+      }
+    } catch {
+      return {};
+    }
+  }
+
+  formatChars({ ctx, a, b }: Range, props: CharProps) {
+    if (ctx.t === "note") return;
+    if (ctx.t === "hf") {
+      done(this.raw.applyCharFormatInHeaderFooter(ctx.sec, ctx.header, ctx.apply, a.p, a.o, b.p, b.o, J(props)));
+      return;
+    }
+    for (let p = a.p; p <= b.p; p++) {
+      const from = p === a.p ? this.toText(ctx, p, a.o) : 0;
+      const to = this.toText(ctx, p, p === b.p ? b.o : this.paraLength(ctx, p));
+      if (from === to && a.p === b.p && !(a.o === 0 && this.paraLength(ctx, p) === 0)) continue;
+      if (ctx.t === "body") done(this.raw.applyCharFormat(ctx.sec, p, from, to, J(props)));
+      else done(this.raw.applyCharFormatInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), from, to, J(props)));
+    }
+  }
+
+  paraProps(ctx: Ctx, p: number): ParaProps {
+    try {
+      switch (ctx.t) {
+        case "body": return parse(this.raw.getParaPropertiesAt(ctx.sec, p));
+        case "cell": return parse(this.raw.getCellParaPropertiesAtByPath(ctx.sec, ctx.para, pathOf(ctx.path, p)));
+        case "hf": return parse(this.raw.getParaPropertiesInHf(ctx.sec, ctx.header, ctx.apply, p));
+        case "note": return parse(this.raw.getParaPropertiesInFootnote(ctx.sec, ctx.para, ctx.ctl, p));
+      }
+    } catch {
+      return {};
+    }
+  }
+
+  formatPara(ctx: Ctx, p: number, props: ParaProps) {
+    const json = J(props);
+    switch (ctx.t) {
+      case "body": done(this.raw.applyParaFormat(ctx.sec, p, json)); break;
+      case "cell": done(this.raw.applyParaFormatInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), json)); break;
+      case "hf": done(this.raw.applyParaFormatInHf(ctx.sec, ctx.header, ctx.apply, p, json)); break;
+      case "note": done(this.raw.applyParaFormatInFootnote(ctx.sec, ctx.para, ctx.ctl, p, json)); break;
+    }
+  }
+
+  styles = () => parse<Style[]>(this.raw.getStyleList());
+  styleAt(ctx: Ctx, p: number): number {
+    try {
+      if (ctx.t === "body") return parse<{ id: number }>(this.raw.getStyleAt(ctx.sec, p)).id;
+      if (ctx.t === "cell") return parse<{ id: number }>(this.raw.getCellStyleAtByPath(ctx.sec, ctx.para, pathOf(ctx.path, p))).id;
+    } catch { /* No style to show. */ }
+    return -1;
+  }
+  applyStyle(ctx: Ctx, p: number, id: number) {
+    if (ctx.t === "body") done(this.raw.applyStyle(ctx.sec, p, id));
+    else if (ctx.t === "cell") done(this.raw.applyCellStyleByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), id));
+  }
+
+  // Clipboard
+
+  copy({ ctx, a, b }: Range): { text: string; html: string } | null {
+    if (ctx.t === "body") {
+      this.raw.copySelectionLogical(ctx.sec, a.p, a.o, b.p, b.o);
+    } else if (ctx.t === "cell") {
+      this.raw.copySelectionInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path), a.p, a.o, b.p, b.o);
+    } else return null;
+    return { text: this.raw.getClipboardText(), html: this.raw.getClipboardHtml() };
+  }
+
+  /** Pastes what the engine copied last. */
+  pasteInternal({ ctx, p, o }: Pos): Pos {
+    if (ctx.t === "body") return this.after(ctx, done(this.raw.pasteInternalLogical(ctx.sec, p, o)), p, o);
+    if (ctx.t === "cell") return this.after(ctx, done(this.raw.pasteInternalInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path, p), o)), p, o);
+    throw new Error("Not available here");
+  }
+  pasteHtml({ ctx, p, o }: Pos, html: string): Pos {
+    if (ctx.t === "body") return this.after(ctx, done(this.raw.pasteHtml(ctx.sec, p, o, html)), p, o);
+    if (ctx.t === "cell") return this.after(ctx, done(this.raw.pasteHtmlInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path, p), o, html)), p, o);
+    throw new Error("Not available here");
+  }
+  private after(ctx: Ctx, result: Done, p: number, o: number): Pos {
+    const last = this.paraCount(ctx) - 1;
+    const at = Math.min(last, result.cellParaIndex ?? result.cellParaIdx ?? result.paraIdx ?? p);
+    return { ctx, p: at, o: Math.min(this.paraLength(ctx, at), result.logicalOffset ?? result.charOffset ?? o) };
+  }
+
+  // Finding places
+
+  posOfHit(hit: HitTest): Pos {
+    const path = hit.cellPath;
+    if (path?.length) {
+      return { ctx: { t: "cell", sec: hit.sectionIndex, para: hit.parentParaIndex ?? hit.paragraphIndex, path: firstPara(path) }, p: path[path.length - 1].cellParaIndex, o: hit.charOffset };
+    }
+    return { ctx: { t: "body", sec: hit.sectionIndex }, p: hit.paragraphIndex, o: hit.charOffset };
+  }
+  hitTest(page: number, x: number, y: number): (HitTest & { pos: Pos }) | null {
+    try {
+      const hit = parse<HitTest>(this.raw.hitTest(page, x, y));
+      return { ...hit, pos: this.posOfHit(hit) };
+    } catch {
+      return null;
+    }
+  }
+
+  posOfFound(hit: Hit): Pos {
+    let ctx: Ctx = { t: "body", sec: hit.sec };
+    let p = hit.para;
+    if (hit.cellPath?.length) {
+      ctx = { t: "cell", sec: hit.sec, para: hit.cellContext?.parentPara ?? hit.para, path: firstPara(hit.cellPath) };
+      p = hit.cellPath[hit.cellPath.length - 1].cellParaIndex;
+    } else if (hit.cellContext) {
+      const { parentPara, ctrlIdx, cellIdx, cellPara } = hit.cellContext;
+      ctx = { t: "cell", sec: hit.sec, para: parentPara, path: [{ controlIndex: ctrlIdx, cellIndex: cellIdx, cellParaIndex: 0 }] };
+      p = cellPara;
+    }
+    return { ctx, p, o: this.fromText(ctx, p, hit.charOffset) };
+  }
+
+  posOfField(field: Field): Pos {
+    const { sectionIndex: sec, paraIndex: para, path } = field.location;
+    if (!path?.length) return { ctx: { t: "body", sec }, p: para, o: this.fromText({ t: "body", sec }, para, field.startCharIdx) };
+    const steps = path.map((step) => ({ controlIndex: step.controlIndex, cellIndex: step.cellIndex ?? 0, cellParaIndex: step.paraIndex }));
+    const ctx: Ctx = { t: "cell", sec, para, path: firstPara(steps) };
+    const p = steps[steps.length - 1].cellParaIndex;
+    return { ctx, p, o: this.fromText(ctx, p, field.startCharIdx) };
+  }
+
+  // Tables and objects
+
+  objects(page: number): ObjectRef[] {
+    interface Item { type: ObjectRef["type"]; x: number; y: number; w: number; h: number; secIdx?: number; paraIdx?: number; parentParaIdx?: number; controlIdx?: number; cellPath?: Step[]; cellIdx?: number; noteRef?: unknown; headerFooter?: unknown; plane?: number; zOrder?: number; wrap?: string }
+    return parse<{ controls: Item[] }>(this.raw.getPageControlLayout(page)).controls
+      .filter((item) => item.controlIdx !== undefined && item.secIdx !== undefined && !item.noteRef && !item.headerFooter && (item.cellPath?.length || item.cellIdx === undefined))
+      .map((item) => ({
+        type: item.type, sec: item.secIdx!, para: (item.cellPath?.length ? item.parentParaIdx : undefined) ?? item.paraIdx ?? 0, path: item.cellPath ?? [], ctl: item.controlIdx!,
+        page, x: item.x, y: item.y, w: item.w, h: item.h, wrap: item.wrap, plane: item.plane ?? 2, z: item.zOrder ?? 0,
+      }));
+  }
+
+  tableOf(object: { sec: number; para: number; path: Step[]; ctl: number }): TableRef {
+    return { sec: object.sec, para: object.para, path: [...object.path, { controlIndex: object.ctl, cellIndex: 0, cellParaIndex: 0 }] };
+  }
+  /** The table around a position, or null in the body and in text boxes. */
+  tableAt(ctx: Ctx): (TableRef & { cell: number }) | null {
+    if (ctx.t !== "cell") return null;
+    for (let depth = ctx.path.length; depth > 0; depth--) {
+      const path = ctx.path.slice(0, depth);
+      try {
+        this.raw.getTableDimensionsByPath(ctx.sec, ctx.para, J(path));
+        const last = path[depth - 1];
+        return { sec: ctx.sec, para: ctx.para, path: [...path.slice(0, -1), { ...last, cellIndex: 0, cellParaIndex: 0 }], cell: last.cellIndex };
+      } catch { /* A text box: look further out. */ }
+    }
+    return null;
+  }
+  cellCtx(table: TableRef, cellIndex: number): Ctx {
+    return { t: "cell", sec: table.sec, para: table.para, path: table.path.map((step, index) => (index === table.path.length - 1 ? { ...step, cellIndex, cellParaIndex: 0 } : step)) };
+  }
+  cells(table: TableRef): Cell[] {
+    if (table.path.length === 1) return parse(this.raw.getTableCellBboxes(table.sec, table.para, table.path[0].controlIndex));
+    return parse(this.raw.getTableCellBboxesByPath(table.sec, table.para, J(table.path)));
+  }
+  dimensions = (table: TableRef) => parse<{ rowCount: number; colCount: number }>(this.raw.getTableDimensionsByPath(table.sec, table.para, J(table.path)));
+  /** Cell numbers in a block, each once. */
+  cellsIn({ table, r0, c0, r1, c1 }: CellBlock): Cell[] {
+    const seen = new Set<number>();
+    return this.cells(table).filter((cell) => {
+      const inside = cell.row <= r1 && cell.row + cell.rowSpan > r0 && cell.col <= c1 && cell.col + cell.colSpan > c0;
+      return inside && !seen.has(cell.cellIdx) && !!seen.add(cell.cellIdx);
+    });
+  }
+
+  objectProps(object: ObjectRef): Record<string, unknown> {
+    const { sec, para, path, ctl } = object;
+    const cell = path.length ? J(path) : null;
+    switch (object.type) {
+      case "table": { const table = this.tableOf(object); return parse(this.raw.getTablePropertiesByPath(sec, para, J(table.path))); }
+      case "image": return parse(cell ? this.raw.getCellPicturePropertiesByPath(sec, para, cell, ctl) : this.raw.getPictureProperties(sec, para, ctl));
+      case "equation": return parse(this.raw.getEquationProperties(sec, para, ...this.equationAt(object)));
+      default: return parse(cell ? this.raw.getCellShapePropertiesByPath(sec, para, cell, ctl) : this.raw.getShapeProperties(sec, para, ctl));
+    }
+  }
+  setObjectProps(object: ObjectRef, props: Record<string, unknown>) {
+    const { sec, para, path, ctl } = object;
+    const cell = path.length ? J(path) : null;
+    const json = J(props);
+    switch (object.type) {
+      case "table": done(this.raw.setTablePropertiesByPath(sec, para, J(this.tableOf(object).path), json)); break;
+      case "image": done(cell ? this.raw.setCellPicturePropertiesByPath(sec, para, cell, ctl, json) : this.raw.setPictureProperties(sec, para, ctl, json)); break;
+      case "equation": done(this.raw.setEquationProperties(sec, para, ...this.equationAt(object), json)); break;
+      default: done(cell ? this.raw.setCellShapePropertiesByPath(sec, para, cell, ctl, json) : this.raw.setShapeProperties(sec, para, ctl, json));
+    }
+  }
+  /** Equations are addressed by table control, cell and paragraph, or by their own control in the body. */
+  private equationAt({ path, ctl }: ObjectRef): [number, number, number] {
+    if (!path.length) return [ctl, -1, -1];
+    if (path.length > 1) throw new Error("Equations in nested tables are not supported");
+    return [path[0].controlIndex, path[0].cellIndex, path[0].cellParaIndex];
+  }
+  removeObject(object: ObjectRef) {
+    const { sec, para, path, ctl } = object;
+    if (path.length) {
+      const cell = J(path);
+      if (object.type === "table") done(this.raw.deleteCellTableControlByPath(sec, para, cell, ctl));
+      else if (object.type === "image") done(this.raw.deleteCellPictureControlByPath(sec, para, cell, ctl));
+      else done(this.raw.deleteCellShapeControlByPath(sec, para, cell, ctl));
+    } else if (object.type === "table") done(this.raw.deleteTableControl(sec, para, ctl));
+    else if (object.type === "image") done(this.raw.deletePictureControl(sec, para, ctl));
+    else if (object.type === "equation") done(this.raw.deleteEquationControl(sec, para, ctl));
+    else done(this.raw.deleteShapeControl(sec, para, ctl));
+  }
+
+  // Lists for the side bar
+
+  fields = () => parse<Field[]>(this.raw.getFieldList());
+  memos = () => parse<Memo[]>(this.raw.getMemoList());
+  bookmarks = () => parse<{ name: string; sec: number; para: number; ctrlIdx: number; charPos: number; place: { section: number; para: number; cellPath: [number, number, number][] } }[]>(this.raw.getBookmarks());
+  find = (query: string, matchCase: boolean) => parse<Hit[]>(this.raw.searchAllText(query, matchCase, true));
+}
+
+export { done };
