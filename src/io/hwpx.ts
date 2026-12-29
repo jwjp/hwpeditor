@@ -29,7 +29,10 @@ export function cleanHwpx(bytes: Uint8Array): Uint8Array {
     files[name] = encoder.encode(clean);
     changed = true;
   }
-  if (!changed) return bytes;
+  return changed ? zipDocument(files) : bytes;
+}
+
+export function zipDocument(files: Record<string, Uint8Array>): Uint8Array {
   // The type has to come first and uncompressed.
   const { mimetype, ...rest } = files;
   const zip: Zippable = mimetype ? { mimetype: [mimetype, { level: 0 }] } : {};

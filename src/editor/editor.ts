@@ -707,9 +707,12 @@ export class Editor {
 
   list(kind: "Bullet" | "Number" | "None", char = "●") {
     const { headType } = this.paraProps;
+    // A list right above goes on.
+    const { ctx, a } = this.range;
+    const above = a.p ? this.doc.paraProps(ctx, a.p - 1) : {};
     this.formatParas(() => {
       if (kind === "None" || (headType === kind && char === "●")) return { headType: "None", numberingId: 0 };
-      const numberingId = kind === "Bullet" ? this.doc.raw.ensureDefaultBullet(char) : this.doc.raw.ensureDefaultNumbering();
+      const numberingId = kind === "Bullet" ? this.doc.raw.ensureDefaultBullet(char) : above.headType === "Number" && above.numberingId ? above.numberingId : this.doc.listNumbering();
       return { headType: kind, numberingId, paraLevel: 0 };
     }, L("목록", "List"));
   }

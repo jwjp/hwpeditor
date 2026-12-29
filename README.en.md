@@ -15,6 +15,10 @@ HWP and HWPX are the formats of Hangul, the word processor used across Korean sc
 - **Pages**: paper, margins, columns, page numbers, page borders, sections
 - **Forms**: fill in all fields in one place, or paste a table from a spreadsheet to make one document per row
 - **PDF**: save as PDF from the print window. The text stays searchable.
+- **Spelling**: finds and corrects misspelled Korean words, also on your device.
+- **Hiding personal data**: finds resident numbers, phone numbers, e-mail addresses, card numbers and more, and replaces them with `*`, including notes, headers, comments and the preview inside the file.
+- **Comparing**: shows the changed paragraphs and words of two documents side by side.
+- **Other formats**: saves as Word (DOCX) and Markdown, with equations as LaTeX.
 - **Recovery**: work that was not saved can be continued on the next visit.
 
 Press `Ctrl+Shift+P` to find any command by name.
@@ -24,6 +28,9 @@ Press `Ctrl+Shift+P` to find any command by name.
 - Keep the original of important documents. The layout can differ a little from Hangul's, and opening the saved files in Hangul itself has not been tested enough yet.
 - Missing fonts are shown with similar open ones. The font names in the file do not change.
 - Documents locked for distribution can only be read and printed.
+- The spelling check looks at single words, not at spacing or meaning, and may doubt names and technical terms.
+- Names, addresses and text in pictures are not found as personal data. Check the document again before you publish it.
+- Shapes without text are left out of Word files, and the layout can differ.
 - Change tracking, macros and working together on one document are not supported.
 - The editing engine, about 30 MB, is downloaded once.
 
@@ -44,7 +51,7 @@ npm run test:e2e -- --project=chromium   # tests the build in a browser
 
 ## Thanks
 
-Reading, laying out and writing documents is the work of [rhwp](https://github.com/edwardkim/rhwp) (MIT). The interface and pages use [Pretendard](https://github.com/orioncactus/pretendard) and open Korean fonts (OFL). All [licenses](https://jiwon.io/hwpeditor/licenses.txt) are listed with the app.
+Reading, laying out and writing documents is the work of [rhwp](https://github.com/edwardkim/rhwp) (MIT). The interface and pages use [Pretendard](https://github.com/orioncactus/pretendard) and open Korean fonts (OFL). Spelling uses [Hunspell](https://github.com/rotemdan/hunspell-wasm) with the [hunspell-dict-ko](https://github.com/spellcheck-ko/hunspell-dict-ko) dictionary (GPL-3.0, a separate and unchanged file). All [licenses](https://jiwon.io/hwpeditor/licenses.txt) are listed with the app.
 
 Developed with reference to the published HWP file format documents by Hancom Inc. Not affiliated with Hancom.
 

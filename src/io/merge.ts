@@ -1,6 +1,8 @@
 import { zipSync } from "fflate";
 import type { Editor } from "../editor/editor.ts";
 import { cleanHwpx } from "./hwpx.ts";
+import { refreshPreview } from "./preview.ts";
+import { plainText } from "./write.ts";
 
 /** Reads rows copied from a spreadsheet (tabs) or CSV, including quoted cells. */
 export function parseRows(text: string): string[][] {
@@ -37,7 +39,7 @@ export function mergeDocuments(editor: Editor, rows: string[][], base: string): 
         if (name.trim()) raw.setFieldValueByName(name.trim(), record[column] ?? "");
       });
       const label = safeName(record[0] ?? "");
-      files[`${String(index + 1).padStart(3, "0")} ${base}${label ? ` - ${label}` : ""}.hwpx`] = cleanHwpx(raw.exportHwpx());
+      files[`${String(index + 1).padStart(3, "0")} ${base}${label ? ` - ${label}` : ""}.hwpx`] = refreshPreview(cleanHwpx(raw.exportHwpx()), "hwpx", { text: plainText(raw), image: null });
       raw.restoreSnapshot(original);
     });
   } finally {

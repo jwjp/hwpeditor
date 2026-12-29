@@ -6,6 +6,7 @@ import { L } from "../i18n.ts";
 import type { Files } from "../io/files.ts";
 import { printDocument } from "../io/print.ts";
 import * as dialogs from "./dialogs.ts";
+import * as tools from "./tools.ts";
 import type { IconName } from "./icons.ts";
 import type { MenuEntry } from "./kit.ts";
 
@@ -13,7 +14,7 @@ export interface Command { id: string; label: string; icon?: IconName; keys?: st
 export interface Shell {
   editor: Editor; view: PageView; files: Files;
   panel(name: string | null): void; inspector(show?: boolean): void; home(): void; palette(): void; shortcuts(): void; about(): void; theme(): void; darkPaper(): void;
-  tab(name: string): void;
+  tab(name: string): void; findText(text: string): void;
 }
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -24,6 +25,7 @@ export function makeCommands(shell: Shell) {
   const { editor, view, files } = shell;
   const all = new Map<string, Command>();
   const add = (id: string, label: string, run: () => void, more: Partial<Command> = {}) => all.set(id, { id, label, run, ...more });
+  const locked = () => !editor.ready || editor.readOnly;
   const noTable = () => !editor.ready || !editor.table;
   const noBlock = () => !editor.block;
   const noObject = () => !editor.object || editor.object.type === "table";
@@ -34,6 +36,11 @@ export function makeCommands(shell: Shell) {
   add("save-hwpx", L("HWPX로 저장", "Save as HWPX"), () => void files.save("hwpx"), { icon: "drop" });
   add("save-hwp", L("HWP로 저장", "Save as HWP"), () => void files.save("hwp"), { icon: "drop" });
   add("print", L("인쇄, PDF로 저장", "Print or save as PDF"), () => void printDocument(editor), { icon: "print", keys: "Mod+P" });
+  add("export-docx", L("워드(DOCX)로 저장", "Save as Word (DOCX)"), () => void tools.exportAs(editor, "docx"), { icon: "drop", off: locked });
+  add("export-md", L("마크다운으로 저장", "Save as Markdown"), () => void tools.exportAs(editor, "md"), { icon: "drop", off: locked });
+  add("compare", L("다른 문서와 비교", "Compare with another document"), () => tools.compare(editor, files, shell.findText), { icon: "columns" });
+  add("privacy", L("개인정보 가리기", "Hide personal data"), () => void tools.hidePersonal(editor), { icon: "eye", off: locked });
+  add("spell", L("맞춤법 검사", "Check spelling"), () => shell.panel("spell"), { icon: "spell", keys: "F8" });
   add("info", L("문서 정보, 글자 수", "Details and word count"), () => void dialogs.documentInfo(editor), { icon: "help" });
   add("password", L("문서 암호", "Document password"), () => void dialogs.askNewPassword(editor), { icon: "lock" });
 
@@ -181,13 +188,14 @@ export function makeCommands(shell: Shell) {
     return { label: command.label, icon: command.icon, keys: command.keys && keyLabel(command.keys), run: command.run, checked: command.on ? state(command.on) : undefined, disabled: state(command.off), danger: command.danger };
   };
   const menus: [string, string[]][] = [
-    [L("파일", "File"), ["new", "open", "-", "save", "save-hwpx", "save-hwp", "-", "print", "-", "info", "password"]],
+    [L("파일", "File"), ["new", "open", "-", "save", "save-hwpx", "save-hwp", "export-docx", "export-md", "-", "print", "-", "info", "password"]],
     [L("편집", "Edit"), ["undo", "redo", "-", "cut", "copy", "paste", "select-all", "-", "find", "-", "paint", "clear-format"]],
     [L("보기", "View"), ["pages", "outline", "form", "memos", "inspector", "-", "zoom-in", "zoom-out", "zoom-100", "fit-width", "fit-page", "-", "marks", "codes", "-", "theme", "dark-paper"]],
     [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "memo", "bookmark", "field", "-", "overlap", "ruby", "date"]],
     [L("서식", "Format"), ["bold", "italic", "underline", "strike", "sup", "sub", "-", "bigger", "smaller", "-", "justify", "left", "center", "right", "distribute", "-", "bullets", "numbers", "indent", "outdent"]],
     [L("쪽", "Page"), ["page-setup", "-", "header", "footer", "-", "page-break", "column-break", "section-break"]],
     [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "formula"]],
+    [L("도구", "Tools"), ["spell", "privacy", "compare"]],
     [L("도움말", "Help"), ["palette", "shortcuts", "-", "about"]],
   ];
   const context = (): MenuEntry[] => {

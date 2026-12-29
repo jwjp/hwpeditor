@@ -1,5 +1,6 @@
 import type { Editor } from "../editor/editor.ts";
 import { HwpDocument, startEngine } from "../engine/engine.ts";
+import { readModel, type Model } from "../convert/model.ts";
 import { L } from "../i18n.ts";
 import { dialog, field, textInput, toast } from "../ui/kit.ts";
 import { debounce, download, h } from "../util.ts";
@@ -55,6 +56,34 @@ export class Files {
     }));
   }
 
+  /** Reads a document without showing it, and asks for its password if there is one. */
+  private async load(bytes: Uint8Array, name: string, kind: Kind): Promise<{ raw: HwpDocument; password?: string } | null> {
+    let password: string | undefined;
+    for (;;) {
+      try {
+        const raw = kind === "pdf"
+          ? HwpDocument.importPdf(bytes, { layout: "editable", resourceProfile: "standard", ...(password ? { password } : {}) })
+          : password === undefined ? new HwpDocument(bytes) : HwpDocument.openWithPassword(bytes, password);
+        return { raw, password };
+      } catch (error) {
+        if (!needsPassword(error) && !wrongPassword(error)) throw error;
+        this.progress(null);
+        password = await askPassword(name, wrongPassword(error));
+        if (password === undefined) return null;
+      }
+    }
+  }
+
+  /** The content of another document, for comparing. */
+  async readOther(file: File): Promise<Model | null> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const kind = kindOf(bytes);
+    if (!kind) throw new Error(L("한글 문서나 PDF가 아닙니다", "It is not a Hangul document or a PDF"));
+    const loaded = await this.load(bytes, file.name, kind);
+    if (!loaded) return null;
+    try { return readModel(loaded.raw.exportHwpx()); } finally { loaded.raw.free(); }
+  }
+
   async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false, format?: "hwp" | "hwpx"): Promise<boolean> {
     const kind = kindOf(bytes);
     if (!kind) {
@@ -66,20 +95,9 @@ export class Files {
       await startEngine((part) => this.progress(part));
       this.progress(1, L("문서를 여는 중", "Opening the document"));
       await new Promise((resolve) => setTimeout(resolve, 30));
-      let raw: HwpDocument | undefined;
-      let password: string | undefined;
-      while (!raw) {
-        try {
-          raw = kind === "pdf"
-            ? HwpDocument.importPdf(bytes, { layout: "editable", resourceProfile: "standard", ...(password ? { password } : {}) })
-            : password === undefined ? new HwpDocument(bytes) : HwpDocument.openWithPassword(bytes, password);
-        } catch (error) {
-          if (!needsPassword(error) && !wrongPassword(error)) throw error;
-          this.progress(null);
-          password = await askPassword(name, wrongPassword(error));
-          if (password === undefined) return false;
-        }
-      }
+      const loaded = await this.load(bytes, name, kind);
+      if (!loaded) return false;
+      const { raw, password } = loaded;
       if (!raw.pageCount()) throw new Error(L("쪽이 없는 문서입니다", "The document has no pages"));
       // Only documents that were locked for distribution are converted by this.
       const locked = kind === "hwp" && (JSON.parse(raw.convertToEditable()) as { converted?: boolean }).converted === true;
@@ -119,9 +137,18 @@ export class Files {
 
   export(format: "hwp" | "hwpx", password = this.editor.password): Uint8Array {
     this.editor.settle();
-    const { bytes, losses } = writeDocument(this.editor.doc.raw, format, password);
+    const { bytes, losses } = writeDocument(this.editor.doc.raw, format, password, password ? null : this.firstPage());
     if (losses) toast(L(`이 형식이 담지 못하는 내용이 ${losses}개 있습니다. 원본을 함께 보관하세요.`, `${losses} item(s) cannot be stored in this format. Keep the original as well.`), { kind: "error" });
     return bytes;
+  }
+
+  private firstPage(): Uint8Array | null {
+    try {
+      const { doc } = this.editor;
+      const canvas = document.createElement("canvas");
+      doc.raw.renderPageToCanvas(0, canvas, 180 / doc.pages()[0].width);
+      return Uint8Array.from(atob(canvas.toDataURL("image/png").split(",")[1]), (char) => char.charCodeAt(0));
+    } catch { return null; }
   }
 
   /** Writes to the opened file if possible, and downloads it otherwise. */

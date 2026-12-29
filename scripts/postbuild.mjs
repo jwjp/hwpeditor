@@ -25,7 +25,7 @@ writeFileSync("dist/sw.js", read("scripts/sw.js").replace("__VERSION__", hash.di
 const links = `<xhtml:link rel="alternate" hreflang="ko" href="${site}"/><xhtml:link rel="alternate" hreflang="en" href="${site}en/"/>`;
 writeFileSync("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "en/"].map((path) => `<url><loc>${site}${path}</loc>${links}</url>`).join("\n")}\n</urlset>\n`);
 
-const packages = ["@rhwp/core", "fflate", "pretendard", ...["noto-serif-kr", "noto-sans-kr", "nanum-gothic", "nanum-myeongjo", "gowun-batang", "gowun-dodum", "black-han-sans", "jua"].map((name) => `@fontsource/${name}`)];
+const packages = ["@rhwp/core", "fflate", "hunspell-wasm", "pretendard", ...["noto-serif-kr", "noto-sans-kr", "nanum-gothic", "nanum-myeongjo", "gowun-batang", "gowun-dodum", "black-han-sans", "jua"].map((name) => `@fontsource/${name}`)];
 const licenses = packages.map((name) => {
   const folder = join("node_modules", name);
   const { version, license } = JSON.parse(read(join(folder, "package.json")));
@@ -35,5 +35,6 @@ const licenses = packages.map((name) => {
   if (!file.length) throw new Error(`${name}: no license text`);
   return `${"=".repeat(80)}\n${name} ${version} (${license})\n${"=".repeat(80)}\n\n${file.join("\n\n")}`;
 });
-writeFileSync("dist/licenses.txt", `한펜 / Hanpen: MIT, see https://github.com/jwjp/hwpeditor\n\nIt includes the following.\n\n${licenses.join("\n\n")}`);
+const dictionary = `${"=".repeat(80)}\nhunspell-dict-ko 0.7.94 (GPL-3.0)\n${"=".repeat(80)}\n\nThe Korean dictionary for the spelling check is a separate work. Its data files, spell/ko.aff.bin and\nspell/ko.dic.bin, are the unchanged files of the project, compressed with gzip.\nSource: https://github.com/spellcheck-ko/hunspell-dict-ko/tree/0.7.94\nFull text of the GPL: ${site}spell/GPL-3.0.txt\n\n${read("node_modules/dictionary-ko/license")}`;
+writeFileSync("dist/licenses.txt", `한펜 / Hanpen: MIT, see https://github.com/jwjp/hwpeditor\n\nIt includes the following.\n\n${licenses.join("\n\n")}\n\n${dictionary}`);
 console.log(`postbuild: ${files.length} files kept for offline use`);

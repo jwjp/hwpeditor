@@ -1,5 +1,6 @@
 import { HwpDocument } from "@rhwp/core";
 import { cleanHwpx } from "./hwpx.ts";
+import { refreshPreview, type Preview } from "./preview.ts";
 
 export type Format = "hwp" | "hwpx";
 export interface Written { bytes: Uint8Array; losses: number }
@@ -29,37 +30,52 @@ function exportWith(raw: HwpDocument, format: Format, password?: string): Writte
 
 /**
  * Writes the document. New text can leave line positions that move the page breaks of the saved
- * file (see `cleanLines`). HWPX files can be cleaned directly; HWP files and files with a password
- * are written from a cleaned copy. Whichever file shows the pages as they are now is used.
+ * file (see `cleanLines`). HWPX files can be cleaned directly; HWP files are written from a cleaned
+ * copy. Whichever file shows the pages as they are now is used. Files with a password take long to
+ * make and to open, so the choice is made with files without one.
  */
-export function writeDocument(raw: HwpDocument, format: Format, password?: string): Written {
-  const direct = exportWith(raw, format, password);
+function writePages(raw: HwpDocument, format: Format, password: string | undefined, preview: Preview): Written {
+  const throughCopy = (clean: boolean, lock?: string): Written => {
+    const file = raw.exportHwpx();
+    // In a HWPX file with a password the preview cannot be changed afterwards.
+    const copy = new HwpDocument(refreshPreview(clean ? cleanHwpx(file) : file, "hwpx", preview));
+    try { return exportWith(copy, format, lock); } finally { copy.free(); }
+  };
+  const direct = exportWith(raw, format);
   const pages = pageTexts(raw);
   /** The number of pages that differ after opening the file again. */
   const moved = (file: Uint8Array) => {
-    const copy = password ? HwpDocument.openWithPassword(file, password) : new HwpDocument(file);
+    const copy = new HwpDocument(file);
     try {
       const now = pageTexts(copy);
       return now[0] === pages[0] ? pages.filter((text, index) => text !== now[index]).length : Infinity;
     } finally { copy.free(); }
   };
-  const cleaned = (): Written => {
-    if (format === "hwpx" && !password) return { ...direct, bytes: cleanHwpx(direct.bytes) };
-    const copy = new HwpDocument(cleanHwpx(raw.exportHwpx()));
-    try { return { ...exportWith(copy, format, password), losses: direct.losses }; } finally { copy.free(); }
-  };
+  let best = direct.bytes, clean = false;
   try {
-    if (format === "hwpx" && !password) {
-      const clean = cleaned();
-      // Other programs trust the positions more than this engine does, so the cleaned file is better in a tie.
-      return clean.bytes === direct.bytes || moved(clean.bytes) <= moved(direct.bytes) ? clean : direct;
-    }
+    // Other programs trust the positions in HWPX more than this engine does, so there the cleaned file is better in a tie.
     const before = moved(direct.bytes);
-    if (!before) return direct;
-    const clean = cleaned();
-    return moved(clean.bytes) < before ? clean : direct;
-  } catch (error) {
-    console.warn(error);
-    return direct;
-  }
+    if (format === "hwpx" || before) {
+      const other = format === "hwpx" ? cleanHwpx(direct.bytes) : throughCopy(true).bytes;
+      if (other !== direct.bytes) {
+        const after = moved(other);
+        clean = format === "hwpx" ? after <= before : after < before;
+        if (clean) best = other;
+      }
+    }
+  } catch (error) { console.warn(error); }
+  if (!password) return { ...direct, bytes: best };
+  return { ...direct, bytes: clean || format === "hwpx" ? throughCopy(clean, password).bytes : exportWith(raw, format, password).bytes };
+}
+
+export function plainText(raw: HwpDocument): string {
+  const text = JSON.parse(raw.getTextFileUnicode() || '""') as string | { text?: string };
+  return typeof text === "string" ? text : text.text ?? "";
+}
+
+/** `image` is a picture of the first page. With a password, nothing is shown before the file is open. */
+export function writeDocument(raw: HwpDocument, format: Format, password?: string, image: Uint8Array | null = null): Written {
+  const preview = password ? { text: "", image: null } : { text: plainText(raw), image };
+  const { bytes, losses } = writePages(raw, format, password, preview);
+  return { bytes: format === "hwpx" && password ? bytes : refreshPreview(bytes, format, preview), losses };
 }

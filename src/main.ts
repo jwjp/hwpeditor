@@ -36,6 +36,7 @@ const shell: Shell = {
   panel: (name) => panels.show(name),
   inspector: (show = !!inspector.element.hidden) => { inspector.element.hidden = !show; localStorage.setItem("hanpen-inspector", show ? "1" : "0"); inspector.render(); },
   tab: (name) => inspector.show(name),
+  findText: (text) => panels.lookFor(text),
   home: () => showHome(),
   palette,
   shortcuts,
@@ -65,7 +66,7 @@ const menubar = h("div", { class: "menubar", role: "menubar" }, ...commands.menu
 const round = (id: string) => { const { label, icon: face, run, keys } = commands.get(id); return h("button", { type: "button", class: "tool", title: keys ? `${label} (${keyLabel(keys)})` : label, "aria-label": label, onclick: run }, icon(face!)); };
 const saveButton = h("span", { class: "split" },
   h("button", { type: "button", class: "button primary", onclick: () => void files.save() }, icon("save", 18), h("span", {}, L("저장", "Save"))),
-  h("button", { type: "button", class: "button primary", "aria-label": L("다른 형식으로 저장", "Save in another format"), onclick: (event: Event) => openMenu(event.currentTarget as HTMLElement, ["save-hwpx", "save-hwp", "-", "print", "password"].map(commands.entry)) }, icon("down", 12)));
+  h("button", { type: "button", class: "button primary", "aria-label": L("다른 형식으로 저장", "Save in another format"), onclick: (event: Event) => openMenu(event.currentTarget as HTMLElement, ["save-hwpx", "save-hwp", "export-docx", "export-md", "-", "print", "password"].map(commands.entry)) }, icon("down", 12)));
 const top = h("header", { class: "top" },
   h("button", { type: "button", class: "brand", "aria-label": L("한펜 첫 화면", "Hanpen start page"), onclick: () => showHome() }, seal(30)),
   h("div", { class: "titles" }, h("div", { class: "title-row" }, nameInput, badge, state), menubar),
@@ -278,6 +279,18 @@ addEventListener("drop", async (event) => {
 });
 addEventListener("beforeunload", (event) => { if (editor.ready && editor.dirty) event.preventDefault(); });
 window.launchQueue?.setConsumer(async ({ files: handles }) => { if (handles[0]) void files.openFile(await handles[0].getFile(), handles[0]); });
+
+// Officeview, on the same site, can hand over the document that it shows. Nothing is kept on the way.
+if (opener && new URLSearchParams(location.search).has("handover")) {
+  history.replaceState(null, "", location.pathname);
+  const receive = (event: MessageEvent<{ type?: string; name?: string; bytes?: Uint8Array }>) => {
+    if (event.origin !== location.origin || event.source !== opener || event.data?.type !== "hanpen-open" || !(event.data.bytes instanceof Uint8Array)) return;
+    removeEventListener("message", receive);
+    void files.open(event.data.bytes, String(event.data.name ?? ""));
+  };
+  addEventListener("message", receive);
+  try { (opener as Window).postMessage({ type: "hanpen-ready" }, location.origin); } catch { /* It was closed meanwhile. */ }
+}
 
 inspector.element.hidden = localStorage.getItem("hanpen-inspector") === "0";
 showHome();

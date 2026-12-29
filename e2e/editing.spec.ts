@@ -1,3 +1,4 @@
+import { strFromU8, unzipSync } from "fflate";
 import { expect, test } from "./app.ts";
 
 test("types, formats, copies and undoes", async ({ app, page }) => {
@@ -218,4 +219,28 @@ test("sets up pages", async ({ app, page }) => {
   await page.locator("label", { hasText: "개수" }).locator("input").fill("2");
   await page.keyboard.press("Enter");
   await expect.poll(() => app.read((editor) => JSON.parse(editor.doc.raw.getColumnDef(0)).columnCount)).toBe(2);
+});
+
+test("makes real arrows and round corners", async ({ app }) => {
+  await app.start();
+  for (const shape of ["화살표", "둥근 사각형", "선"]) await app.menu("넣기", shape);
+  const xml = strFromU8(unzipSync((await app.save("HWPX로 저장")).bytes)["Contents/section0.xml"]);
+  expect(xml.match(/<hp:line .*?<\/hp:line>/g)?.map((line) => /tailStyle="(\w+)"/.exec(line)?.[1]).sort()).toEqual(["ARROW", "NORMAL"]);
+  expect(xml.match(/<hp:rect [^>]*ratio="(\d+)"/)?.[1]).toBe("20");
+});
+
+test("numbers lists apart from headings", async ({ app, page }) => {
+  await app.start();
+  const labels = () => app.read((editor) => Array.from({ length: editor.doc.paraCount({ t: "body", sec: 0 }) }, (_, p) => { const { headType, numberingId } = editor.doc.paraProps({ t: "body", sec: 0 }, p); return `${headType} ${numberingId}`; }));
+  await app.menu("서식", "문단 번호");
+  await page.keyboard.type("하나");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("둘");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("제목");
+  await page.evaluate(() => { const { editor } = (window as never as { hanpen: { editor: import("../src/editor/editor.ts").Editor } }).hanpen; editor.applyStyle(editor.doc.styles().find(({ name }) => name === "개요 1")!.id); });
+  expect(await labels()).toEqual(["Number 2", "Number 2", "Outline 0"]);
+  await page.locator('.rail [data-panel="outline"]').click();
+  await expect(page.locator(".panel .item b")).toHaveText("1.");
 });

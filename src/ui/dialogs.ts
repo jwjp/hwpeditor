@@ -114,9 +114,10 @@ export function insertShape(editor: Editor, view: PageView, kind: ShapeKind) {
     const width = mmToHu(kind === "textbox" ? 70 : 45), height = flat ? 0 : mmToHu(kind === "textbox" ? 25 : 30);
     const { paraIdx, controlIdx } = done(editor.doc.raw.createShapeControl(J({
       sectionIdx: ctx.sec, paraIdx: p, charOffset: editor.caret.o, width, height, horzOffset: Math.round((rect?.x ?? 120) * HU_PER_PX), vertOffset: Math.round(((rect?.y ?? 120) + 24) * HU_PER_PX),
-      treatAsChar: false, textWrap: kind === "textbox" ? "TopAndBottom" : "InFrontOfText", shapeType: kind,
+      treatAsChar: false, textWrap: kind === "textbox" ? "TopAndBottom" : "InFrontOfText", shapeType: kind === "arrow" ? "line" : kind,
     })));
-    if (!flat) editor.doc.raw.setShapeProperties(ctx.sec, paraIdx ?? p, controlIdx ?? 0, J({ borderColor: hexToColor("#2443a8"), borderWidth: 85, ...(kind === "textbox" ? {} : { fillType: "solid", fillBgColor: hexToColor("#e9edf8") }) }));
+    // The engine makes plain rectangles of arrows and round ones, so those are formed here.
+    editor.doc.raw.setShapeProperties(ctx.sec, paraIdx ?? p, controlIdx ?? 0, J({ borderColor: hexToColor("#2443a8"), borderWidth: 85, ...(kind === "arrow" ? { arrowEnd: 1 } : {}), ...(kind === "roundrect" ? { roundRate: 20 } : {}), ...(flat || kind === "textbox" ? {} : { fillType: "solid", fillBgColor: hexToColor("#e9edf8") }) }));
     if (kind === "textbox") return editor.select({ ctx: { t: "cell", sec: ctx.sec, para: paraIdx ?? p, path: [{ controlIndex: controlIdx ?? 0, cellIndex: 0, cellParaIndex: 0 }] }, p: 0, o: 0 });
     for (const page of [rect?.pageIndex ?? 0, (rect?.pageIndex ?? 0) + 1]) {
       const object = page < editor.doc.pageCount ? editor.doc.objects(page).find((one) => one.type !== "table" && one.para === (paraIdx ?? p) && one.ctl === controlIdx && !one.path.length) : undefined;

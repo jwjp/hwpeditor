@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/fonts/
+public/spell/
 test-results/
 playwright-report/
 *.log

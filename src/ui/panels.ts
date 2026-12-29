@@ -2,9 +2,11 @@ import type { Editor } from "../editor/editor.ts";
 import type { PageView } from "../editor/view.ts";
 import { done } from "../engine/doc.ts";
 import type { Field, Hit, Memo, Pos } from "../engine/types.ts";
-import { L } from "../i18n.ts";
+import { linesOf, readModel } from "../convert/model.ts";
+import { josa, L } from "../i18n.ts";
 import { baseName } from "../io/files.ts";
 import { mergeDocuments, parseRows } from "../io/merge.ts";
+import { findDoubts, ownWords, setOwnWords, suggest, wordsOf } from "../spell/spell.ts";
 import { debounce, download, h } from "../util.ts";
 import * as dialogs from "./dialogs.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -12,7 +14,7 @@ import { check, confirm, dialog, field, home, textInput, toast } from "./kit.ts"
 
 export const PANELS: [string, string, IconName][] = [
   ["pages", L("쪽", "Pages"), "grid"], ["outline", L("개요", "Outline"), "outline"], ["find", L("찾기", "Find"), "search"],
-  ["form", L("양식", "Form"), "field"], ["memos", L("메모", "Notes"), "memo"], ["bookmarks", L("책갈피", "Bookmarks"), "bookmark"],
+  ["spell", L("맞춤법", "Spelling"), "spell"], ["form", L("양식", "Form"), "field"], ["memos", L("메모", "Notes"), "memo"], ["bookmarks", L("책갈피", "Bookmarks"), "bookmark"],
 ];
 const empty = (text: string, hint: string, ...more: Node[]) => h("div", { class: "empty" }, h("p", {}, text), h("small", {}, hint), ...more);
 
@@ -58,7 +60,8 @@ export class Panels {
     this.build();
   }
   private refresh() {
-    if (!this.current || !this.editor.ready) return;
+    // Spelling is only checked when asked for.
+    if (!this.current || !this.editor.ready || this.current === "spell") return;
     if (this.current === "find") {
       // Positions move with every change; the search is only repeated when asked for.
       if (this.hits.length) this.search(false);
@@ -68,7 +71,7 @@ export class Panels {
     this.build();
   }
   private build() {
-    const make = { pages: () => this.pages(), outline: () => this.outline(), find: () => this.find(), form: () => this.form(), memos: () => this.memos(), bookmarks: () => this.bookmarks() }[this.current!];
+    const make = { pages: () => this.pages(), outline: () => this.outline(), find: () => this.find(), spell: () => void this.spell(), form: () => this.form(), memos: () => this.memos(), bookmarks: () => this.bookmarks() }[this.current!];
     const top = this.body.scrollTop;
     try { make?.(); } catch (error) { console.warn(error); }
     this.body.scrollTop = top;
@@ -152,6 +155,8 @@ export class Panels {
     query.select();
     this.search(!!this.query);
   }
+  /** Looks for text from elsewhere, in the find panel. */
+  lookFor(text: string) { this.editor.select(this.editor.caret); this.query = [...text].slice(0, 60).join(""); this.show("find"); }
   private clearSearch() {
     this.hits = [];
     this.hit = -1;
@@ -220,6 +225,97 @@ export class Panels {
     if (result) toast(L(`${result.count ?? 0}곳을 바꿨습니다`, `${result.count ?? 0} replaced`), { action: [L("되돌리기", "Undo"), () => this.editor.undo()] });
   }
 
+  // Spelling
+
+  private checks = 0;
+  private async spell() {
+    const { doc } = this.editor;
+    const turn = ++this.checks;
+    const isOld = () => turn !== this.checks || this.current !== "spell" || this.editor.doc !== doc;
+    const status = h("p", { class: "hint", role: "status" }, L("맞춤법을 살펴보는 중입니다. 처음에는 사전(약 0.9MB)을 받습니다.", "Checking. The first time, the dictionary (about 0.9 MB) is downloaded."));
+    this.body.replaceChildren(status);
+    try {
+      this.editor.settle();
+      const all = linesOf(readModel(doc.raw.exportHwpx())).flatMap(wordsOf);
+      const counts = new Map<string, number>();
+      for (const word of all) counts.set(word, (counts.get(word) ?? 0) + 1);
+      const own = new Set(ownWords());
+      const doubts = await findDoubts([...counts.keys()].filter((word) => !own.has(word)));
+      if (isOld()) return;
+      const sure = doubts.filter((one) => one.sure), unsure = doubts.filter((one) => !one.sure);
+      const list = h("div", {});
+      const tell = () => {
+        const left = list.querySelectorAll(".doubt").length;
+        status.textContent = left ? L(`살펴볼 낱말 ${left}개`, `${left} word(s) to look at`) : L("고칠 곳을 찾지 못했습니다", "Nothing to correct was found");
+        list.querySelectorAll("section").forEach((section) => { if (!section.querySelector(".doubt")) section.remove(); });
+      };
+      const group = (title: string, hint: string, items: typeof doubts) => items.length ? h("section", { class: "doubts" }, h("h3", {}, title), h("p", { class: "hint" }, hint), ...items.slice(0, 300).map(({ word, sure: right }) => this.doubt(word, right, counts.get(word)!, tell))) : null;
+      list.append(...[group(L("자주 틀리는 말", "Common mistakes"), L("거의 틀림없이 고쳐야 하는 말입니다.", "These are almost certainly wrong."), sure), group(L("사전에 없는 말", "Not in the dictionary"), L("이름이나 전문 용어처럼 맞는 말도 나옵니다.", "Names and technical terms appear here too."), unsure)].filter((one) => one !== null));
+      this.body.replaceChildren(status, list, h("p", { class: "hint" }, L("낱말만 봅니다. 띄어쓰기와 문맥에 맞지 않는 말은 찾지 못합니다. 글은 이 기기 밖으로 나가지 않습니다.", "Only words are checked, not spacing or meaning. The text stays on this device.")),
+        h("div", { class: "actions" }, h("button", { type: "button", class: "button", onclick: () => void this.spell() }, L("다시 검사", "Check again")), own.size > 0 && h("button", { type: "button", class: "button", onclick: () => void this.editOwn() }, L("내 낱말", "My words"))));
+      tell();
+    } catch (error) {
+      if (isOld()) return;
+      console.warn(error);
+      this.body.replaceChildren(empty(L("맞춤법 검사를 시작하지 못했습니다", "Spelling could not be checked"), L("인터넷 연결을 확인하고 다시 해 보세요.", "Check your connection and try again."), h("button", { type: "button", class: "button", onclick: () => void this.spell() }, L("다시 검사", "Check again"))));
+    }
+  }
+  /** Where a word stands by itself, not as a part of a longer one. */
+  private placesOf(word: string): Pos[] {
+    const { doc } = this.editor;
+    this.editor.settle();
+    return doc.find(word, true).flatMap((hit) => {
+      const pos = doc.posOfFound(hit);
+      const chars = doc.chars(pos.ctx, pos.p);
+      const inWord = (char = "") => /[가-힣]/.test(char);
+      return inWord(chars[pos.o - 1]) || inWord(chars[pos.o + hit.length]) ? [] : [pos];
+    });
+  }
+  private doubt(word: string, sure: string | null, count: number, tell: () => void): HTMLElement {
+    let at = -1;
+    const size = [...word].length;
+    const chips = h("div", { class: "chips" });
+    const leave = () => { card.remove(); tell(); };
+    const fix = (right: string) => {
+      if (this.editor.readOnly) return this.editor.onReadOnly();
+      const places = this.placesOf(word);
+      this.editor.change(L("맞춤법 고치기", "Correct spelling"), () => {
+        for (const { ctx, p, o } of places.reverse()) {
+          doc().insert({ ctx, p, o: o + size }, right);
+          doc().remove({ ctx, a: { p, o }, b: { p, o: o + size } });
+        }
+      });
+      leave();
+      toast(L(`${josa(word, "을", "를")} ${josa(right, "으로", "로")} ${places.length}곳 바꿨습니다`, `“${word}” replaced with “${right}” in ${places.length} place(s)`), { action: [L("되돌리기", "Undo"), () => this.editor.undo()] });
+    };
+    const doc = () => this.editor.doc;
+    const offer = (words: string[]) => chips.replaceChildren(...words.map((one) => h("button", { type: "button", "aria-label": L(`${josa(one, "으로", "로")} 바꾸기`, `Replace with “${one}”`), onclick: () => fix(one) }, one)));
+    const show = () => {
+      const places = this.placesOf(word);
+      if (!places.length) return;
+      at = (at + 1) % places.length;
+      const pos = places[at];
+      this.editor.select({ ...pos, o: pos.o + size }, pos);
+      this.view.reveal(this.editor.caretRect, false);
+      if (!sure && !chips.childElementCount) {
+        chips.replaceChildren(h("small", {}, L("비슷한 말을 찾는 중", "Looking for similar words")));
+        void suggest(word).then((words) => (words.length ? offer(words) : chips.replaceChildren(h("small", {}, L("비슷한 말이 없습니다", "No similar words"))))).catch(() => chips.replaceChildren());
+      }
+    };
+    if (sure) offer([sure]);
+    const card = h("article", { class: "doubt" },
+      h("div", { class: "item-row" }, h("button", { type: "button", class: "item", onclick: show }, h("span", {}, word), count > 1 && h("small", {}, L(`${count}곳`, `${count}×`))),
+        h("button", { type: "button", class: "round", title: L("맞는 말로 기억하기", "Remember as correct"), "aria-label": L(`${josa(word, "을", "를")} 맞는 말로 기억하기`, `Remember “${word}” as correct`), onclick: () => { setOwnWords([...ownWords(), word]); leave(); } }, icon("check", 16))), chips);
+    return card;
+  }
+  private async editOwn() {
+    const text = h("textarea", { rows: 10, value: ownWords().join("\n"), spellcheck: false });
+    const words = await dialog({ title: L("맞는 말로 기억한 낱말", "Words remembered as correct"), body: h("div", {}, h("p", {}, L("한 줄에 하나씩 적습니다. 이 브라우저에만 저장됩니다.", "One word per line. They are kept in this browser only.")), text), read: () => text.value });
+    if (words === undefined) return;
+    setOwnWords(words.split(/\s+/).filter(Boolean));
+    void this.spell();
+  }
+
   // Form fields
 
   private form() {
@@ -283,7 +379,7 @@ export class Panels {
     if (!bookmarks.length) return this.body.replaceChildren(empty(L("책갈피가 없습니다", "No bookmarks"), L("자주 찾는 곳에 책갈피를 넣으면 바로 갈 수 있습니다.", "Bookmark places you return to often."), add));
     this.body.replaceChildren(...bookmarks.map((one) => h("div", { class: "item-row" },
       h("button", { type: "button", class: "item", onclick: () => { const ctx = { t: "body", sec: one.sec } as const; this.go({ ctx, p: one.para, o: this.editor.doc.fromText(ctx, one.para, one.charPos) }); } }, icon("bookmark", 16), h("span", {}, one.name)),
-      h("button", { type: "button", class: "round", "aria-label": L(`‘${one.name}’ 지우기`, `Delete “${one.name}”`), onclick: () => void confirm(L("책갈피 지우기", "Delete bookmark"), L(`‘${one.name}’을 지울까요?`, `Delete “${one.name}”?`), L("지우기", "Delete"), true).then((yes) => { if (yes) { this.editor.change(L("책갈피 지우기", "Delete bookmark"), () => done(this.editor.doc.raw.deleteBookmark(one.sec, one.para, one.ctrlIdx))); this.bookmarks(); } }) }, icon("trash", 16)))),
+      h("button", { type: "button", class: "round", "aria-label": L(`‘${one.name}’ 지우기`, `Delete “${one.name}”`), onclick: () => void confirm(L("책갈피 지우기", "Delete bookmark"), L(`${josa(one.name, "을", "를")} 지울까요?`, `Delete “${one.name}”?`), L("지우기", "Delete"), true).then((yes) => { if (yes) { this.editor.change(L("책갈피 지우기", "Delete bookmark"), () => done(this.editor.doc.raw.deleteBookmark(one.sec, one.para, one.ctrlIdx))); this.bookmarks(); } }) }, icon("trash", 16)))),
     h("div", { class: "actions" }, add));
   }
 }

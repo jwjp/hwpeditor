@@ -139,6 +139,8 @@ export class Doc {
   /** Inserts text without paragraph breaks. */
   insert(pos: Pos, text: string): Pos { return this.intoField(pos, () => this.insertHere(pos, text)); }
   private insertHere({ ctx, p, o }: Pos, text: string): Pos {
+    // The first character of a note stands for its number, which has to stay in front.
+    if (ctx.t === "note" && p === 0) o = Math.max(o, 1);
     switch (ctx.t) {
       case "body": this.raw.insertTextLogical(ctx.sec, p, o, text); break;
       case "cell": this.raw.replaceTextAtCellCaretByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o, 0, text); break;
@@ -334,6 +336,17 @@ export class Doc {
   applyStyle(ctx: Ctx, p: number, id: number) {
     if (ctx.t === "body") done(this.raw.applyStyle(ctx.sec, p, id));
     else if (ctx.t === "cell") done(this.raw.applyCellStyleByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), id));
+    else return;
+    // A paragraph that was in a list before keeps "no numbering" of its own, which hides that of the heading.
+    const level = /^(?:개요|Outline) (\d+)$/.exec(this.styles().find((style) => style.id === id)?.name ?? "")?.[1];
+    if (level && this.paraProps(ctx, p).headType !== "Outline") this.formatPara(ctx, p, { headType: "Outline", numberingId: 0, paraLevel: Number(level) - 1 });
+  }
+
+  /** A numbering for lists. The first one belongs to the headings, and both would count on from each other. */
+  listNumbering(): number {
+    this.raw.ensureDefaultNumbering();
+    const own = parse<{ id: number; levelFormats: string[] }[]>(this.raw.getNumberingList()).find(({ id, levelFormats }) => id > 1 && levelFormats[0] === "^1. " && levelFormats[1] === "^2. ");
+    return own?.id ?? this.raw.createNumbering(J({ levelFormats: ["^1. ", "^2. ", "^3) ", "^4) ", "(^5) ", "(^6) ", "^7 "], numberFormats: [0, 8, 0, 8, 0, 8, 1], startNumber: 1 }));
   }
 
   // Clipboard

@@ -122,14 +122,14 @@ export function openMenu(at: Element | { x: number; y: number }, entries: MenuEn
   if (list.isConnected) list.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
 }
 
-interface DialogOptions<T> { title: string; body: HTMLElement; ok?: string | null; cancel?: string | null; danger?: boolean; wide?: boolean; read?: () => T | undefined; extra?: Node }
+interface DialogOptions<T> { title: string; body: HTMLElement; ok?: string | null; cancel?: string | null; danger?: boolean; wide?: boolean; full?: boolean; read?: () => T | undefined; extra?: Node }
 
 /** Resolves to what `read` returns, or undefined when cancelled. `read` keeps the dialog open by returning undefined. */
-export function dialog<T = true>({ title, body, ok = L("확인", "OK"), cancel = L("취소", "Cancel"), danger, wide, read, extra }: DialogOptions<T>): Promise<T | undefined> {
+export function dialog<T = true>({ title, body, ok = L("확인", "OK"), cancel = L("취소", "Cancel"), danger, wide, full, read, extra }: DialogOptions<T>): Promise<T | undefined> {
   closePopover();
   return new Promise((resolve) => {
     let result: T | undefined;
-    const element = h("dialog", { class: `dialog ${wide ? "wide" : ""}`, "aria-label": title });
+    const element = h("dialog", { class: `dialog ${full ? "wide full" : wide ? "wide" : ""}`, "aria-label": title });
     const form = h("form", { method: "dialog", onsubmit: (event: SubmitEvent) => {
       event.preventDefault();
       result = read ? read() : (true as T);
