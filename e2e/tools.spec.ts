@@ -89,7 +89,7 @@ test("takes over a document from Officeview", async ({ app, page, context }) => 
   await app.start();
   await type(app, "넘겨받은 문서");
   const { bytes } = await app.save("HWP로 저장");
-  await page.goto("licenses.txt");
+  await page.goto("");
   const waiting = context.waitForEvent("page");
   await page.evaluate((data) => {
     const other = window.open("/hwpeditor/?handover&debug");
