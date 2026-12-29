@@ -37,7 +37,6 @@ export class Files {
   private editor: Editor;
   onOpened = () => {};
   progress: (part: number | null, text?: string) => void = () => {};
-  readOnly = false;
 
   constructor(editor: Editor) {
     this.editor = editor;
@@ -56,7 +55,7 @@ export class Files {
     }));
   }
 
-  async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false): Promise<boolean> {
+  async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false, format?: "hwp" | "hwpx"): Promise<boolean> {
     const kind = kindOf(bytes);
     if (!kind) {
       toast(L("한글 문서가 아닙니다. HWP, HWPX, HML, PDF 파일을 열 수 있습니다.", "This is not a Hangul document. HWP, HWPX, HML and PDF files can be opened."), { kind: "error" });
@@ -84,13 +83,13 @@ export class Files {
       if (!raw.pageCount()) throw new Error(L("쪽이 없는 문서입니다", "The document has no pages"));
       // Only documents that were locked for distribution are converted by this.
       const locked = kind === "hwp" && (JSON.parse(raw.convertToEditable()) as { converted?: boolean }).converted === true;
-      this.readOnly = locked;
-      this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: kind === "hwp" ? "hwp" : "hwpx", password: kind === "pdf" ? undefined : password, dirty: dirty || kind === "pdf" });
+      this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: kind === "pdf" ? undefined : password, dirty: dirty || kind === "pdf" });
+      this.editor.readOnly = locked;
       this.onOpened();
       this.progress(null);
       if (locked) toast(L("배포용 문서라서 읽기만 할 수 있습니다.", "This document was locked by its author, so it is read-only."), { time: 9000 });
       if (kind === "pdf") toast(L("PDF를 한글 문서로 바꿨습니다. 글꼴과 배치가 조금 다를 수 있습니다.", "The PDF was converted. Fonts and layout may differ a little."), { time: 9000 });
-      if (kind !== "pdf" && password === undefined) void this.addRecent(bytes);
+      if (kind !== "pdf" && password === undefined && !dirty) void this.addRecent(bytes);
       return true;
     } catch (error) {
       console.error(error);
@@ -139,7 +138,7 @@ export class Files {
   /** Writes to the opened file if possible, and downloads it otherwise. */
   async save(as?: "hwp" | "hwpx"): Promise<boolean> {
     const { editor } = this;
-    if (this.readOnly) {
+    if (this.editor.readOnly) {
       toast(L("배포용 문서는 저장할 수 없습니다.", "Locked documents cannot be saved."), { kind: "error" });
       return false;
     }
@@ -183,7 +182,7 @@ export class Files {
   private async keepDraft() {
     const { editor } = this;
     // Protected documents are not kept in readable form.
-    if (!editor.ready || !editor.dirty || editor.password || editor.isComposing || this.readOnly) return;
+    if (!editor.ready || !editor.dirty || editor.password || editor.isComposing || this.editor.readOnly) return;
     try {
       const bytes = editor.doc.raw.exportHwpx();
       await saveDraft({ name: editor.name, time: Date.now(), bytes, format: editor.format, handle: editor.handle });

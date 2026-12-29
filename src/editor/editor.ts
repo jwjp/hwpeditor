@@ -29,6 +29,8 @@ export class Editor {
   block: CellBlock | null = null;
   object: ObjectRef | null = null;
   overwrite = false;
+  readOnly = false;
+  onReadOnly = () => {};
   /** Formatting chosen without a selection, for the text typed next. */
   pending: CharProps | null = null;
   painter: { char: CharProps; para: ParaProps; keep: boolean } | null = null;
@@ -68,6 +70,7 @@ export class Editor {
     this.handle = options.handle ?? null;
     this.format = options.format ?? "hwpx";
     this.password = options.password;
+    this.readOnly = false;
     this.dirty = options.dirty ?? false;
     this.undoStack = [];
     this.redoStack = [];
@@ -92,6 +95,7 @@ export class Editor {
    */
   change<T>(label: string, run: () => T, merge = ""): T | undefined {
     if (this.busy) return run();
+    if (this.readOnly) return void this.onReadOnly();
     this.settle();
     const now = performance.now();
     const joins = merge !== "" && merge === this.mergeKey && now - this.mergeTime < 1500 && this.canUndo;
@@ -471,6 +475,7 @@ export class Editor {
 
   /** Typing without waiting for the pages behind, which `settle` brings up to date a moment later. */
   private typeFast(at: Pos, replaced: number, text: string) {
+    if (this.readOnly) return this.onReadOnly();
     const now = performance.now();
     const joins = this.mergeKey === "type" && now - this.mergeTime < 1500 && this.canUndo;
     if (!joins) this.push(this.undoStack, { id: this.doc.raw.saveSnapshot(), selection: this.selection, label: L("입력", "Typing") });
@@ -500,6 +505,7 @@ export class Editor {
 
   /** Text of an input method that is still being put together. */
   compose(text: string) {
+    if (this.readOnly) return;
     if (!this.composing) {
       if (this.object) return;
       if (this.block) this.place({ ctx: this.ctx, p: 0, o: 0 });

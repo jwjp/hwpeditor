@@ -75,7 +75,7 @@ export const templates: Template[] = [
 function addTable(doc: Doc, para: number, { rows, widths, head, height = 8, merge = [] }: TableBlock) {
   const { raw } = doc;
   const { controlIdx, paraIdx } = JSON.parse(raw.createTableEx(JSON.stringify({
-    sectionIdx: 0, paraIdx: para, charOffset: 0, rowCount: rows.length, colCount: widths.length, treatAsChar: true, colWidths: widths.map(mmToHu), rowHeights: rows.map(() => mmToHu(height)),
+    sectionIdx: 0, paraIdx: para, charOffset: 0, rowCount: rows.length, colCount: widths.length, treatAsChar: true, colWidths: widths.map((width) => mmToHu((width * 149) / widths.reduce((sum, one) => sum + one, 0))), rowHeights: rows.map(() => mmToHu(height)),
   }))) as { controlIdx: number; paraIdx: number };
   const table = { sec: 0, para: paraIdx, path: [{ controlIndex: controlIdx, cellIndex: 0, cellParaIndex: 0 }] };
   const path = JSON.stringify(table.path);
@@ -84,6 +84,7 @@ function addTable(doc: Doc, para: number, { rows, widths, head, height = 8, merg
     const ctx = doc.cellCtx(table, cell);
     const label = head === "row" ? r === 0 : head === "col" ? c === 0 : text !== "";
     if (text) doc.insert({ ctx, p: 0, o: 0 }, text);
+    raw.setCellPropertiesByPath(0, paraIdx, path, cell, JSON.stringify({ verticalAlign: 1 }));
     if (label) {
       doc.formatChars({ ctx, a: { p: 0, o: 0 }, b: { p: 0, o: length(text) } }, { bold: true });
       raw.setCellPropertiesByPath(0, paraIdx, path, cell, JSON.stringify({ fillType: "solid", fillColor: "#e9edf8", patternColor: "#000000", patternType: -1 }));

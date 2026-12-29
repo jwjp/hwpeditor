@@ -11,12 +11,29 @@ let lastFont = "";
   return context.measureText(text).width;
 };
 
+/**
+ * The engine is too large for the browser's ordinary cache, which can even break the download when it
+ * is full, as in private windows. So it is kept separately, which also makes it work offline.
+ */
+async function fetchEngine(): Promise<Response> {
+  const cache = await globalThis.caches?.open("hanpen-engine").catch(() => undefined);
+  const kept = await cache?.match(wasmUrl);
+  if (kept) return kept;
+  const response = await fetch(wasmUrl, { cache: "no-store" });
+  if (response.ok && cache) {
+    void cache.put(wasmUrl, response.clone())
+      .then(async () => { for (const old of await cache.keys()) if (!old.url.endsWith(wasmUrl)) await cache.delete(old); })
+      .catch(() => {});
+  }
+  return response;
+}
+
 let ready: Promise<void> | undefined;
 
 /** Downloads and starts the engine once. `progress` goes from 0 to 1. */
 export function startEngine(progress: (part: number) => void = () => {}): Promise<void> {
   ready ??= (async () => {
-    const response = await fetch(wasmUrl);
+    const response = await fetchEngine();
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
     let read = 0;
     const counted = response.body.pipeThrough(

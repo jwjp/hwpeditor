@@ -131,7 +131,8 @@ export class Doc {
    * between pages; then this returns true and `settle` has to follow.
    */
   replaceFast({ ctx, p, o }: Pos, count: number, text: string): boolean {
-    if (ctx.t === "body" && this.raw.getLogicalLength(ctx.sec, p) === this.raw.getParagraphLength(ctx.sec, p)) {
+    // The quick way takes 8 characters at most and no tabs.
+    if (ctx.t === "body" && count <= 8 && [...text].length <= 8 && !/[\t\n]/.test(text) && this.raw.getLogicalLength(ctx.sec, p) === this.raw.getParagraphLength(ctx.sec, p)) {
       return parse<{ documentPaginationPending?: boolean }>(this.raw.replaceBodyTextLocal(ctx.sec, p, o, count, text)).documentPaginationPending === true;
     }
     if (count) this.remove({ ctx, a: { p, o }, b: { p, o: o + count } });
@@ -254,6 +255,11 @@ export class Doc {
   }
 
   formatPara(ctx: Ctx, p: number, props: ParaProps) {
+    if (props.fillType || props.borderTop || props.borderBottom || props.borderLeft || props.borderRight) {
+      // The engine draws lines on the sides that are left out.
+      const { borderTop, borderBottom, borderLeft, borderRight, fillType, fillColor } = this.paraProps(ctx, p);
+      props = { borderTop, borderBottom, borderLeft, borderRight, fillType, fillColor, ...props };
+    }
     const json = J(props);
     switch (ctx.t) {
       case "body": done(this.raw.applyParaFormat(ctx.sec, p, json)); break;
@@ -310,6 +316,9 @@ export class Doc {
     const path = hit.cellPath;
     if (path?.length) {
       return { ctx: { t: "cell", sec: hit.sectionIndex, para: hit.parentParaIndex ?? hit.paragraphIndex, path: firstPara(path) }, p: path[path.length - 1].cellParaIndex, o: hit.charOffset };
+    }
+    if (hit.parentParaIndex !== undefined && hit.controlIndex !== undefined) {
+      return { ctx: { t: "cell", sec: hit.sectionIndex, para: hit.parentParaIndex, path: [{ controlIndex: hit.controlIndex, cellIndex: hit.cellIndex ?? 0, cellParaIndex: 0 }] }, p: hit.cellParaIndex ?? 0, o: hit.charOffset };
     }
     return { ctx: { t: "body", sec: hit.sectionIndex }, p: hit.paragraphIndex, o: hit.charOffset };
   }

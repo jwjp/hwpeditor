@@ -43,7 +43,7 @@ export const session = crypto.randomUUID();
 void navigator.locks?.request(`hanpen-${session}`, () => new Promise(() => {}));
 
 export const saveDraft = (draft: Omit<Draft, "id">) => run("drafts", "readwrite", (store) => store.put({ ...draft, id: session }));
-export const dropDraft = (id = session) => run("drafts", "readwrite", (store) => store.delete(id)).catch(() => {});
+export const dropDraft = (id: string = session) => run("drafts", "readwrite", (store) => store.delete(id)).catch(() => {});
 export async function leftDrafts(): Promise<Draft[]> {
   try {
     const held = new Set((await navigator.locks?.query())?.held?.map(({ name }) => name));

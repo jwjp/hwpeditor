@@ -157,7 +157,7 @@ export const field = (label: string, control: HTMLElement, hint = "") => h("labe
 export const textInput = (value = "", props: Record<string, unknown> = {}) => h("input", { type: "text", value, ...props });
 export function numberInput(value: number, props: { min?: number; max?: number; step?: number; unit?: string; label?: string; onchange?: (value: number) => void } = {}) {
   const { unit, label, onchange, ...rest } = props;
-  const input = h("input", { type: "number", value: String(Math.round(value * 100) / 100), step: rest.step ?? "any", min: rest.min, max: rest.max, "aria-label": label, onchange: () => {
+  const input = h("input", { type: "number", defaultValue: String(Math.round(value * 100) / 100), step: rest.step ?? "any", min: rest.min, max: rest.max, "aria-label": label, onchange: () => {
     if (input.value !== "" && input.checkValidity()) onchange?.(input.valueAsNumber);
   } });
   const element = h("span", { class: "number" }, input, unit && h("i", {}, unit));

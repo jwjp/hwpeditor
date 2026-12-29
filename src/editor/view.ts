@@ -35,7 +35,7 @@ export class PageView {
 
   constructor(editor: Editor) {
     this.editor = editor;
-    this.scroller = h("div", { class: "scroller", tabIndex: -1 }, this.holder);
+    this.scroller = h("div", { class: "scroller", tabIndex: -1 }, this.holder, this.input);
     editor.on("document", () => {
       this.supply();
       this.scroller.scrollTop = 0;
@@ -230,7 +230,6 @@ export class PageView {
       if (this.moved) this.caret.getAnimations().forEach((animation) => (animation.currentTime = 0));
     }
     this.moved = false;
-    if (!this.input.isConnected) this.scroller.append(this.input);
   }
 
   private tableGuides(table: TableRef) {
@@ -437,11 +436,11 @@ export class PageView {
     const pos = this.posAt(point);
     if (!pos) return;
     if ((event.ctrlKey || event.metaKey) && this.openLink(pos)) return;
-    if (count === 2 || count > 3) {
+    if (count === 2) {
       const { ctx, a, b } = editor.wordAt(pos);
       return editor.select({ ctx, ...b }, { ctx, ...a });
     }
-    if (count === 3) return editor.select({ ...pos, o: editor.doc.paraLength(pos.ctx, pos.p) }, { ...pos, o: 0 });
+    if (count >= 3) return editor.select({ ...pos, o: editor.doc.paraLength(pos.ctx, pos.p) }, { ...pos, o: 0 });
     if (event.pointerType === "touch") return editor.select(pos);
     if (event.shiftKey) editor.select(pos, editor.selection.anchor);
     else editor.select(pos);
