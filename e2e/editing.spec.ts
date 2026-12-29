@@ -128,16 +128,15 @@ test("inserts and changes objects", async ({ app, page }) => {
   await page.mouse.move(at.x + 40, at.y + 60, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100);
-  const after = await app.read((editor) => ({ x: editor.object!.x + editor.object!.w / 2, y: editor.object!.y + editor.object!.h / 2 }));
-  expect(after.x - before.x).toBeCloseTo(40, -1);
-  expect(after.y - before.y).toBeCloseTo(60, -1);
+  // The new place is read when the page is drawn again, which can take a while.
+  await expect.poll(async () => { const now = await app.read((editor) => ({ x: editor.object!.x + editor.object!.w / 2, y: editor.object!.y + editor.object!.h / 2 })); return Math.hypot(now.x - before.x - 40, now.y - before.y - 60); }).toBeLessThan(5);
   const handle = (await page.locator(".handle.e").boundingBox())!;
   await page.mouse.move(handle.x + 5, handle.y + 5);
   await page.mouse.down();
   await page.mouse.move(handle.x + 55, handle.y + 5, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(100);
-  expect(await app.read((editor) => editor.object!.w) - before.w).toBeCloseTo(50, -1);
+  await expect.poll(async () => Math.abs(await app.read((editor) => editor.object!.w) - before.w - 50)).toBeLessThan(5);
   await page.keyboard.press("Delete");
   expect(await app.read((editor) => editor.doc.objects(0).length)).toBe(1);
 });
