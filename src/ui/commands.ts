@@ -42,7 +42,7 @@ export function makeCommands(shell: Shell) {
   add("privacy", L("개인정보 가리기", "Hide personal data"), () => void tools.hidePersonal(editor), { icon: "eye", off: locked });
   add("spell", L("맞춤법 검사", "Check spelling"), () => shell.panel("spell"), { icon: "spell", keys: "F8" });
   add("info", L("문서 정보, 글자 수", "Details and word count"), () => void dialogs.documentInfo(editor), { icon: "help" });
-  add("password", L("문서 암호", "Document password"), () => void dialogs.askNewPassword(editor), { icon: "lock" });
+  add("password", L("문서 암호", "Document password"), () => void dialogs.askNewPassword(editor).then(() => files.keepDraft()), { icon: "lock" });
 
   add("undo", L("실행 취소", "Undo"), () => editor.undo(), { icon: "undo", keys: "Mod+Z", off: () => !editor.canUndo });
   add("redo", L("다시 실행", "Redo"), () => editor.redo(), { icon: "redo", keys: "Mod+Shift+Z", off: () => !editor.canRedo });

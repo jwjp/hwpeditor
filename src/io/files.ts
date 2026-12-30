@@ -4,7 +4,8 @@ import { readModel, type Model } from "../convert/model.ts";
 import { L } from "../i18n.ts";
 import { dialog, field, textInput, toast } from "../ui/kit.ts";
 import { debounce, download, h } from "../util.ts";
-import { dropDraft, remember, saveDraft } from "./store.ts";
+import { lock, unlock } from "./lock.ts";
+import { dropDraft, forget, remember, saveDraft, type Draft } from "./store.ts";
 import { writeDocument } from "./write.ts";
 
 export type Kind = "hwp" | "hwpx" | "hml" | "pdf";
@@ -86,7 +87,7 @@ export class Files {
     try { return readModel(loaded.raw.exportHwpx()); } finally { loaded.raw.free(); }
   }
 
-  async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false, format?: "hwp" | "hwpx"): Promise<boolean> {
+  async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false, format?: "hwp" | "hwpx", newPassword?: string): Promise<boolean> {
     const kind = kindOf(bytes);
     if (!kind) {
       toast(L("한글 문서가 아닙니다. HWP, HWPX, HML, PDF 파일을 열 수 있습니다.", "This is not a Hangul document. HWP, HWPX, HML and PDF files can be opened."), { kind: "error" });
@@ -103,7 +104,7 @@ export class Files {
       if (!raw.pageCount()) throw new Error(L("쪽이 없는 문서입니다", "The document has no pages"));
       // Only documents that were locked for distribution are converted by this.
       const locked = kind === "hwp" && (JSON.parse(raw.convertToEditable()) as { converted?: boolean }).converted === true;
-      this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: kind === "pdf" ? undefined : password, dirty: dirty || kind === "pdf" });
+      this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: kind === "pdf" ? undefined : newPassword ?? password, dirty: dirty || kind === "pdf" });
       this.editor.readOnly = locked;
       this.source = handle;
       this.onOpened();
@@ -118,6 +119,24 @@ export class Files {
       toast(L("문서를 열지 못했습니다. ", "The document could not be opened. ") + message(error), { kind: "error" });
       return false;
     }
+  }
+
+  /** Continues unsaved work, and asks for the password of the document if it had one. */
+  async openDraft(draft: Draft): Promise<boolean> {
+    let { bytes } = draft, password: string | undefined;
+    const name = draft.name || L("제목 없음.hwpx", "Untitled.hwpx");
+    if (draft.lock) {
+      for (let wrong = false; ; wrong = true) {
+        password = await askPassword(name, wrong);
+        if (password === undefined) return false;
+        const open = await unlock(draft.bytes, draft.lock, password);
+        if (open) { bytes = open; break; }
+      }
+    }
+    if (!(await this.open(bytes, name, draft.handle, true, draft.format, password))) return false;
+    // It is still not saved, so the old draft goes only when there is a new one.
+    if (await this.keepDraft()) void dropDraft(draft.id);
+    return true;
   }
 
   async openFile(file: File, handle: FileSystemFileHandle | null = null) {
@@ -189,7 +208,8 @@ export class Files {
       editor.format = format;
       editor.dirty = false;
       void dropDraft();
-      if (!editor.password) void this.addRecent(bytes);
+      if (editor.password) void forget(editor.name).catch(() => {});
+      else void this.addRecent(bytes);
       editor.emit("saved");
       toast(handle ? L("저장했습니다", "Saved") : L("다운로드 폴더에 저장했습니다", "Saved to your downloads"), { time: 2500 });
       return true;
@@ -200,15 +220,24 @@ export class Files {
     }
   }
 
-  private async keepDraft() {
+  private drafts = 0;
+  /** Returns whether the work is kept now. Protected documents are not kept in readable form. */
+  async keepDraft(): Promise<boolean> {
     const { editor } = this;
-    // Protected documents are not kept in readable form.
-    if (!editor.ready || !editor.dirty || editor.password || editor.isComposing || this.editor.readOnly) return;
+    if (!editor.ready || !editor.dirty || editor.isComposing || editor.readOnly) return false;
+    const { doc, password, name, format, handle } = editor, turn = ++this.drafts;
     try {
-      const bytes = editor.doc.raw.exportHwpx();
-      await saveDraft({ name: editor.name, time: Date.now(), bytes, format: editor.format, handle: editor.handle });
+      const plain = doc.raw.exportHwpx();
+      const kept = password ? await lock(plain, password) : { bytes: plain };
+      // Meanwhile it may have been saved, closed or given another password.
+      if (turn !== this.drafts || editor.doc !== doc || editor.password !== password || !editor.dirty) return false;
+      await saveDraft({ name, time: Date.now(), format, handle, ...kept });
+      return true;
     } catch (error) {
       console.warn(error);
+      // An older draft may be from before the document had a password.
+      if (password) void dropDraft();
+      return false;
     }
   }
 
@@ -218,7 +247,7 @@ export class Files {
     let thumb = "";
     try {
       await new Promise((resolve) => setTimeout(resolve, 900));
-      if (this.editor.doc !== doc) return;
+      if (this.editor.doc !== doc || this.editor.password) return;
       const { width } = doc.pages()[0];
       doc.raw.renderPageToCanvas(0, canvas, 240 / width);
       thumb = canvas.toDataURL("image/webp", 0.8);

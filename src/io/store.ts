@@ -1,8 +1,10 @@
 import { revive } from "./desktop.ts";
+import type { Lock } from "./lock.ts";
 
 // Recent files and unsaved work, kept in this browser only.
 export interface Recent { name: string; time: number; handle: FileSystemFileHandle | null; thumb: string; bytes?: Uint8Array }
-export interface Draft { id: string; name: string; time: number; bytes: Uint8Array; format: "hwp" | "hwpx"; handle: FileSystemFileHandle | null }
+/** With a lock, the bytes are readable only with the password of the document. */
+export interface Draft { id: string; lock?: Lock; name: string; time: number; bytes: Uint8Array; format: "hwp" | "hwpx"; handle: FileSystemFileHandle | null }
 
 let database: Promise<IDBDatabase> | undefined;
 function open() {
