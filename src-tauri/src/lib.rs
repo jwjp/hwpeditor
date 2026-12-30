@@ -1,3 +1,7 @@
+#[cfg(windows)]
+mod drops;
+mod reopen;
+
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -7,7 +11,8 @@ use std::{
     },
 };
 
-use serde::Serialize;
+use reopen::{OpenDocuments, REOPEN};
+use serde::{Deserialize, Serialize};
 use tauri::{
     ipc::{InvokeBody, Request, Response},
     Manager, State, WebviewWindow, WindowEvent,
@@ -25,7 +30,13 @@ struct Known {
     paths: Mutex<Vec<PathBuf>>,
     store: Mutex<Option<PathBuf>>,
 }
-struct Startup(Option<PathBuf>);
+struct Startup(Mutex<Option<PathBuf>>);
+/// What a window shows. New documents have no path.
+#[derive(Serialize, Deserialize)]
+struct Shown {
+    path: Option<PathBuf>,
+    unsaved: bool,
+}
 struct Unsaved(AtomicBool);
 struct ReadyUpdate(Mutex<Option<(Update, Vec<u8>)>>);
 
@@ -150,7 +161,8 @@ fn allowed_link(url: &str) -> bool {
 
 #[tauri::command]
 fn startup_document(startup: State<'_, Startup>, known: State<'_, Known>) -> Option<Document> {
-    startup.0.as_deref().map(|path| known.add(path))
+    let path = startup.0.lock().unwrap_or_else(|error| error.into_inner());
+    path.as_deref().map(|path| known.add(path))
 }
 
 #[tauri::command(async)]
@@ -210,9 +222,20 @@ fn save_document(request: Request<'_>, known: State<'_, Known>) -> Result<(), St
     write_safely(&path, bytes).map_err(|error| error.to_string())
 }
 
+/// The token is that of the file that the document came from, if there is one.
 #[tauri::command]
-fn show_state(window: WebviewWindow, title: String, unsaved: bool, state: State<'_, Unsaved>) {
+fn show_state(
+    window: WebviewWindow,
+    title: String,
+    unsaved: bool,
+    token: Option<String>,
+    state: State<'_, Unsaved>,
+    known: State<'_, Known>,
+    open: State<'_, OpenDocuments<Shown>>,
+) {
     state.0.store(unsaved, Ordering::Relaxed);
+    let path = token.and_then(|token| known.get(&token));
+    let _ = open.set(&Shown { path, unsaved });
     let _ = window.set_title(&title);
 }
 
@@ -242,7 +265,11 @@ fn open_link(url: String) -> Result<(), String> {
 /// signature before the bytes are returned.
 #[tauri::command]
 async fn prepare_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|error| error.to_string())?;
+    let updater = app
+        .updater_builder()
+        .installer_arg(REOPEN)
+        .build()
+        .map_err(|error| error.to_string())?;
     let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
         return Ok(None);
     };
@@ -256,11 +283,26 @@ async fn prepare_update(app: tauri::AppHandle) -> Result<Option<String>, String>
     Ok(Some(version))
 }
 
+/// The installer closes every window without asking. This window has asked
+/// already, so only the others can hold work that would be lost. The page has
+/// its own words for "unsaved".
 #[tauri::command]
-fn install_update(ready: State<'_, ReadyUpdate>) -> Result<(), String> {
+fn install_update(
+    ready: State<'_, ReadyUpdate>,
+    open: State<'_, OpenDocuments<Shown>>,
+) -> Result<(), String> {
+    if open.list(false).iter().any(|other| other.unsaved) {
+        return Err("unsaved".into());
+    }
     let ready = ready.0.lock().map_err(|error| error.to_string())?;
     let (update, bytes) = ready.as_ref().ok_or("No update has been downloaded")?;
-    update.install(bytes).map_err(|error| error.to_string())
+    // Not being able to open the documents again is no reason to refuse the update.
+    let _ = open.keep_for_update();
+    // This only returns when the installer could not be started.
+    update.install(bytes).map_err(|error| {
+        open.forget_update();
+        error.to_string()
+    })
 }
 
 pub fn run() {
@@ -275,12 +317,19 @@ pub fn run() {
             paths: Mutex::new(Vec::new()),
             store: Mutex::new(None),
         })
-        .manage(Startup(startup))
+        .manage(Startup(Mutex::new(startup)))
         .manage(Unsaved(AtomicBool::new(false)))
         .manage(ReadyUpdate(Mutex::new(None)))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let store = app.path().app_config_dir().ok();
+            let open = OpenDocuments::<Shown>::new(store.clone());
+            let exists = |shown: &Shown| shown.path.as_ref().is_some_and(|path| path.is_file());
+            if let Some(shown) = open.after_update(exists) {
+                let startup = app.state::<Startup>();
+                *startup.0.lock().unwrap_or_else(|error| error.into_inner()) = shown.path;
+            }
+            app.manage(open);
             *app.state::<Known>()
                 .store
                 .lock()
@@ -288,9 +337,18 @@ pub fn run() {
                 store.map(|folder| folder.join("files.json"));
             // Made here because the configuration has no word for the clipboard,
             // which "Paste" in the menu reads.
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
-                .enable_clipboard_access()
-                .build()?;
+            let window = tauri::WebviewWindowBuilder::from_config(
+                app.handle(),
+                &app.config().app.windows[0],
+            )?
+            .enable_clipboard_access()
+            .build()?;
+            #[cfg(windows)]
+            drops::listen(&window, |window, path| {
+                has_extension(path, READABLE).then(|| window.state::<Known>().add(path))
+            })?;
+            #[cfg(not(windows))]
+            let _ = window;
             Ok(())
         })
         .on_window_event(|window, event| {

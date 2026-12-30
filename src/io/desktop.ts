@@ -57,11 +57,25 @@ export async function startupFile(): Promise<FileSystemFileHandle | null> {
   return one && asHandle(one);
 }
 
+/** The place of a dropped file, which only the app can find out. Without it, saving would ask where to, and an update could not open the document again. */
+export async function droppedFile(file: File): Promise<FileSystemFileHandle | null> {
+  const shell = isDesktop && window.chrome?.webview;
+  if (!shell || !shell.postMessageWithAdditionalObjects) return null;
+  const answer = new Promise<Chosen | null>((resolve) => addEventListener("shelldrop", (event) => resolve((event as CustomEvent<Chosen | null>).detail), { once: true }));
+  // Only text gets past the handler that Tauri has for these messages.
+  shell.postMessageWithAdditionalObjects("drop", [file]);
+  const one = await answer;
+  return one && asHandle(one);
+}
+
 let shown = "";
-export function showState(title: string, unsaved: boolean) {
-  if (!isDesktop || shown === `${title}${unsaved}`) return;
-  shown = `${title}${unsaved}`;
-  void invoke("show_state", { title, unsaved }).catch(console.warn);
+/** The source is the file that the document came from. It is opened again after an update. */
+export function showState(title: string, unsaved: boolean, source: FileSystemFileHandle | null) {
+  if (!isDesktop) return;
+  const state = { title, unsaved, token: (source as { token?: string } | null)?.token ?? null };
+  if (shown === JSON.stringify(state)) return;
+  shown = JSON.stringify(state);
+  void invoke("show_state", state).catch(console.warn);
 }
 export function onClose(mayLeave: () => Promise<boolean>) {
   let asking = false;
@@ -73,4 +87,5 @@ export function onClose(mayLeave: () => Promise<boolean>) {
   };
 }
 export const prepareUpdate = () => invoke<string | null>("prepare_update");
-export const installUpdate = () => invoke<void>("install_update");
+/** Closes every window. Returns false when another one holds unsaved work. */
+export const installUpdate = () => invoke<void>("install_update").then(() => true, (error) => { if (error === "unsaved") return false; throw error; });
