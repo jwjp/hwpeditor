@@ -116,13 +116,29 @@ export class PageView {
     this.overlay();
   }
 
+  /** Puts the picture on whole pixels of the screen. Anything between them blurs the text. */
+  private align({ element, canvas }: Page, scale: number) {
+    if (!canvas) return;
+    const dots = devicePixelRatio;
+    const box = element.getBoundingClientRect();
+    const outer = this.scroller.getBoundingClientRect();
+    const off = (at: number) => (Math.round(at * dots) - at * dots) / dots;
+    const fits = Math.abs(scale - this.zoom * dots) < 1e-6;
+    Object.assign(canvas.style, {
+      left: `${off(box.left + this.scroller.scrollLeft)}px`, top: `${off(box.top - outer.top + this.scroller.scrollTop + outer.top)}px`,
+      width: fits ? `${canvas.width / dots}px` : "", height: fits ? `${canvas.height / dots}px` : "",
+    });
+  }
+
   private draw(page: Page, index: number) {
     const { info } = page;
     // Very large bitmaps fail without a message in some browsers.
     const scale = Math.min(this.zoom * devicePixelRatio, Math.sqrt(24_000_000 / (info.width * info.height)));
     const key = `${this.editor.version}/${scale}/${this.fontStamp}`;
-    if (page.drawn === key) return;
+    if (page.drawn === key) return this.align(page, scale);
     const canvas = document.createElement("canvas");
+    // Browsers draw sharper letters on a canvas that cannot be seen through.
+    if (!("darkPaper" in document.documentElement.dataset)) canvas.getContext("2d", { alpha: false });
     try {
       this.editor.doc.raw.renderPageToCanvas(index, canvas, scale);
     } catch (error) {
@@ -131,6 +147,7 @@ export class PageView {
     page.canvas?.remove();
     page.canvas = canvas;
     page.element.prepend(canvas);
+    this.align(page, scale);
     const first = !page.drawn;
     page.drawn = key;
     // Pictures are decoded in the background and missing from the first drawing.
@@ -207,6 +224,7 @@ export class PageView {
         if (Math.abs(rect.pageIndex - this.page) < 4) this.box(rect.pageIndex, rect.x, rect.y, Math.max(rect.width, 3), rect.height, "selected");
       }
     }
+    if (!editor.block && !editor.object) this.fieldFrame();
     const table = editor.object ? null : editor.table;
     if (table) this.tableGuides(table);
     if (editor.object) this.objectFrame(editor.object);
@@ -230,6 +248,17 @@ export class PageView {
       if (this.moved) this.caret.getAnimations().forEach((animation) => (animation.currentTime = 0));
     }
     this.moved = false;
+  }
+
+  /** Marks where the form field at the caret begins and ends. */
+  private fieldFrame() {
+    const { editor } = this;
+    try {
+      const range = editor.doc.fieldAt(editor.caret);
+      if (!range || !comparePlace(range.a, range.b)) return;
+      const rects = editor.doc.selectionRects(range, editor.lastPage);
+      rects.forEach((rect, index) => this.box(rect.pageIndex, rect.x, rect.y, rect.width, rect.height, `field-frame${index ? "" : " first"}${index === rects.length - 1 ? " last" : ""}`));
+    } catch { /* Only a decoration. */ }
   }
 
   private tableGuides(table: TableRef) {
@@ -625,7 +654,16 @@ export class PageView {
   private listenToKeys() {
     const { input, editor } = this;
     let composition = "";
-    input.addEventListener("compositionstart", () => (composition = ""));
+    input.addEventListener("compositionstart", () => {
+      if (editor.isComposing) editor.endComposition(composition);
+      composition = "";
+    });
+    // A letter that is being put together stays where it is when the mouse goes elsewhere.
+    addEventListener("pointerdown", () => {
+      if (!editor.isComposing) return;
+      input.blur();
+      this.focus();
+    }, true);
     input.addEventListener("compositionupdate", (event) => {
       composition = event.data;
       if (composition || editor.isComposing) editor.compose(composition);

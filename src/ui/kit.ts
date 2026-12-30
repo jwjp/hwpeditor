@@ -12,6 +12,8 @@ export function toast(text: string, options: { kind?: "error"; action?: [string,
   const element = h("div", { class: `toast ${options.kind ?? ""}` }, h("span", {}, text),
     options.action && h("button", { class: "text", onclick: () => { close(); options.action![1](); } }, options.action[0]),
     h("button", { class: "round", "aria-label": L("닫기", "Close"), onclick: close }, icon("close", 14)));
+  // The same words again take the place of the old ones.
+  for (const old of [...holder.children]) if (old.firstElementChild?.textContent === text) old.remove();
   holder.append(element);
   while (holder.childElementCount > 3) holder.firstElementChild!.remove();
   setTimeout(close, options.time ?? (options.kind === "error" ? 9000 : 4500));

@@ -44,7 +44,7 @@ const shell: Shell = {
   shortcuts,
   about,
   theme: () => setTheme(isDark() ? "light" : "dark"),
-  darkPaper: () => document.documentElement.toggleAttribute("data-dark-paper"),
+  darkPaper: () => { document.documentElement.toggleAttribute("data-dark-paper"); view.redraw(); },
 };
 const commands = makeCommands(shell);
 const toolbar = new Toolbar(editor, commands);
@@ -254,7 +254,8 @@ function about() {
 // Window
 
 addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  // While a Korean letter is being put together, keys arrive twice: for the input method, and then for real.
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector("dialog[open]")) return;
   if (app.classList.contains("at-home")) {
     if ((isMac ? event.metaKey : event.ctrlKey) && event.code === "KeyO") { event.preventDefault(); void files.pick(); }
     return;

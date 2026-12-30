@@ -152,7 +152,9 @@ export class Files {
   }
 
   /** Writes to the opened file if possible, and downloads it otherwise. */
-  async save(as?: "hwp" | "hwpx"): Promise<boolean> {
+  save(as?: "hwp" | "hwpx"): Promise<boolean> { return (this.saving ??= this.write(as).finally(() => (this.saving = null))); }
+  private saving: Promise<boolean> | null = null;
+  private async write(as?: "hwp" | "hwpx"): Promise<boolean> {
     const { editor } = this;
     if (this.editor.readOnly) {
       toast(L("배포용 문서는 저장할 수 없습니다.", "Locked documents cannot be saved."), { kind: "error" });

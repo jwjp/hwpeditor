@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 (2026-12-30)
+
+- 쪽의 글씨가 뿌옇게 보이던 문제를 고쳤습니다. Text on the pages is sharp again.
+- 한글을 조합하는 중에 다른 곳을 누르고 글을 쓰면 앞 글자를 덮어쓰던 문제, 조합 중에 `Ctrl+S`를 누르면 두 번 저장하던 문제를 고쳤습니다. Clicking elsewhere while a Korean letter is being put together no longer overwrites it, and `Ctrl+S` then saves once.
+- 도형이 묶인 줄에서 커서가 사라지고 글자가 지워지지 않던 문제를 고쳤습니다. Fixed the missing caret and refused deletions on lines that hold floating objects.
+- 빈 누름틀 뒤에서 엔터를 누르면 누름틀이 다음 줄로 밀리던 문제를 고쳤고, 커서가 있는 누름틀의 범위를 표시합니다. Enter no longer pushes an empty form field to the next line, and the field at the caret is outlined.
+- 크기가 다른 쪽을 모두 가운데에 놓습니다. Pages of different sizes are all centred.
+
 ## 0.3.0 (2026-12-30)
 
 - Windows 앱. 탐색기에서 문서를 바로 열고, 원래 파일에 저장하며, 새 버전을 스스로 받습니다. A Windows app that opens documents from Explorer, saves to the same file and updates itself.

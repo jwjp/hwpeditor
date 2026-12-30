@@ -99,7 +99,26 @@ export class Doc {
     return chars.length;
   }
 
-  caretRect(pos: Pos, page = 0): CaretRect | null {
+  caretRect(pos: Pos, page = 0): CaretRect | null { return this.placeOf(pos, page) ?? this.besideEmpty(pos, page); }
+  /** The engine has no place for the caret in an empty paragraph that only holds floating objects. */
+  private besideEmpty({ ctx, p }: Pos, page: number): CaretRect | null {
+    try {
+      if (this.paraLength(ctx, p)) return null;
+      for (let above = p - 1; above >= Math.max(0, p - 20); above--) {
+        const rect = this.placeOf({ ctx, p: above, o: this.paraLength(ctx, above) }, page);
+        if (!rect) continue;
+        const start = this.placeOf({ ctx, p: above, o: 0 }, page) ?? rect;
+        return { ...rect, x: start.x, y: rect.y + rect.height * 1.6 * (p - above) };
+      }
+      const below = this.placeOf({ ctx, p: p + 1, o: 0 }, page);
+      if (below) return { ...below, y: Math.max(0, below.y - below.height * 1.6) };
+      const info = this.pages()[page];
+      return info ? { pageIndex: page, x: info.bodyLeft, y: info.marginTop, height: 13.3 } : null;
+    } catch {
+      return null;
+    }
+  }
+  private placeOf(pos: Pos, page: number): CaretRect | null {
     const { ctx, p, o } = pos;
     try {
       switch (ctx.t) {
@@ -197,9 +216,37 @@ export class Doc {
     done(this.raw.setPageDef(sec, J(page)));
   }
 
-  remove({ ctx, a, b }: Range): Pos {
+  remove(range: Range): Pos {
+    const { ctx, a, b } = range;
+    if (!comparePlace(a, b)) return { ctx, ...a };
+    try {
+      return this.removeRange(range);
+    } catch (error) {
+      // The engine refuses ranges that touch a place with several floating objects.
+      if ((ctx.t !== "body" && ctx.t !== "cell") || error instanceof WebAssembly.RuntimeError) throw error;
+      return this.removeText(range);
+    }
+  }
+  /** Takes away the text of a range and the paragraphs in it, but leaves objects at its edges. */
+  private removeText({ ctx, a, b }: Range): Pos {
+    const cut = (p: number, from: number, to: number) => {
+      const start = this.toText(ctx, p, from);
+      const count = this.toText(ctx, p, to) - start;
+      if (count <= 0) return;
+      if (ctx.t === "body") done(this.raw.deleteText(ctx.sec, p, start, count));
+      else if (ctx.t === "cell") done(this.raw.deleteTextInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), start, count));
+    };
+    if (a.p === b.p) cut(a.p, a.o, b.o);
+    else {
+      cut(b.p, 0, b.o);
+      for (let p = b.p - 1; p > a.p; p--) cut(p, 0, this.paraLength(ctx, p));
+      cut(a.p, a.o, this.paraLength(ctx, a.p));
+      for (let p = b.p; p > a.p; p--) this.merge(ctx, p);
+    }
+    return { ctx, ...a };
+  }
+  private removeRange({ ctx, a, b }: Range): Pos {
     const at = { ctx, ...a };
-    if (!comparePlace(a, b)) return at;
     switch (ctx.t) {
       case "body": done(this.raw.deleteRangeLogical(ctx.sec, a.p, a.o, b.p, b.o)); break;
       case "cell": done(this.raw.deleteRangeInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path), a.p, a.o, b.p, b.o)); break;
@@ -220,7 +267,28 @@ export class Doc {
     return at;
   }
 
-  split({ ctx, p, o }: Pos): Pos {
+  split(pos: Pos): Pos {
+    const { ctx, p, o } = pos;
+    // An empty field at the caret would move down with the rest, so it holds a character meanwhile.
+    if (this.inEmptyField(pos)) {
+      const after = this.splitHere(this.insert(pos, "x"));
+      this.removeText({ ctx, a: { p, o }, b: { p, o: o + 1 } });
+      return after;
+    }
+    return this.splitHere(pos);
+  }
+  private inEmptyField(pos: Pos): boolean {
+    const range = this.fieldAt(pos);
+    return !!range && range.a.o === range.b.o;
+  }
+  /** What the form field at a place holds. */
+  fieldAt({ ctx, p, o }: Pos): Range | null {
+    if (ctx.t !== "body" && ctx.t !== "cell") return null;
+    const at = this.toText(ctx, p, o);
+    const one = parse<{ inField: boolean; startCharIdx: number; endCharIdx: number }>(ctx.t === "body" ? this.raw.getFieldInfoAt(ctx.sec, p, at) : this.raw.getFieldInfoAtByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), at));
+    return one.inField ? { ctx, a: { p, o: this.fromText(ctx, p, one.startCharIdx) }, b: { p, o: this.fromText(ctx, p, one.endCharIdx) } } : null;
+  }
+  private splitHere({ ctx, p, o }: Pos): Pos {
     switch (ctx.t) {
       case "body": done(this.raw.splitParagraph(ctx.sec, p, o)); break;
       case "cell": done(this.raw.splitParagraphInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o)); break;
