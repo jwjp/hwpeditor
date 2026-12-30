@@ -3,7 +3,7 @@ import { Editor } from "./editor/editor.ts";
 import { PageView } from "./editor/view.ts";
 import { startEngine } from "./engine/engine.ts";
 import { L } from "./i18n.ts";
-import { installUpdate, isDesktop, onClose, prepareUpdate, showState, startDesktop, startupFile } from "./io/desktop.ts";
+import { droppedFile, installUpdate, isDesktop, onClose, prepareUpdate, showState, startDesktop, startupFile } from "./io/desktop.ts";
 import { Files, baseName } from "./io/files.ts";
 import { dropDraft } from "./io/store.ts";
 import { buildTemplate, type Template } from "./io/templates.ts";
@@ -102,7 +102,7 @@ function title() {
   state.textContent = editor.readOnly || (fresh && !editor.dirty) ? "" : editor.dirty ? L("저장 안 됨", "Not saved") : L("저장됨", "Saved");
   state.classList.toggle("dirty", editor.dirty);
   document.title = editor.ready && !app.classList.contains("at-home") ? `${editor.dirty ? "● " : ""}${editor.name || L("제목 없음", "Untitled")} - ${L("한펜", "Hanpen")}` : pageTitle;
-  showState(document.title, editor.ready && editor.dirty);
+  showState(document.title, editor.ready && editor.dirty, editor.ready ? files.source : null);
 }
 const pageTitle = document.title;
 let shownPage = 0;
@@ -191,6 +191,7 @@ async function create(template: Template) {
     void dropDraft();
     editor.open(buildTemplate(template), template.id === "blank" ? "" : template.name);
     fresh = true;
+    files.source = null;
     files.onOpened();
   } catch (error) {
     editor.onError(error);
@@ -279,7 +280,7 @@ addEventListener("drop", async (event) => {
   const item = event.dataTransfer!.items[0] as DataTransferItem & { getAsFileSystemHandle?: () => Promise<FileSystemFileHandle | null> };
   const pending = item?.getAsFileSystemHandle?.().catch(() => null);
   if (list.length && list.every(({ type }) => type.startsWith("image/")) && !app.classList.contains("at-home")) return void dialogs.insertImages(editor, list, null);
-  if (list[0]) void files.openFile(list[0], (await pending) ?? null);
+  if (list[0]) void files.openFile(list[0], (await droppedFile(list[0])) ?? (await pending) ?? null);
 });
 addEventListener("beforeunload", (event) => { if (editor.ready && editor.dirty) event.preventDefault(); });
 window.launchQueue?.setConsumer(async ({ files: handles }) => { if (handles[0]) void files.openFile(await handles[0].getFile(), handles[0]); });
@@ -303,8 +304,14 @@ if (!(navigator as { connection?: { saveData?: boolean } }).connection?.saveData
 if (isDesktop && stays) {
   onClose(() => files.mayLeave());
   void startupFile().then(async (handle) => { if (handle) await files.openFile(await handle.getFile(), handle); }).catch((error) => editor.onError(error));
+  const offer = (text: string) => toast(text, { time: 60_000, action: [L("다시 시작해 설치", "Restart to install"), async () => {
+    if (!(await files.mayLeave())) return;
+    try {
+      if (!(await installUpdate())) offer(L("다른 창에 저장하지 않은 내용이 있습니다. 그 창에서 저장하거나 닫은 뒤 설치하세요.", "Another window has unsaved changes. Save them there or close it, then install."));
+    } catch (error) { editor.onError(error); }
+  }] });
   setTimeout(() => void prepareUpdate().then((version) => {
-    if (version) toast(L(`새 버전 ${version}을 받았습니다`, `Version ${version} is ready`), { time: 60_000, action: [L("다시 시작해 설치", "Restart to install"), () => void files.mayLeave().then((yes) => { if (yes) void installUpdate().catch((error) => editor.onError(error)); })] });
+    if (version) offer(L(`새 버전 ${version}을 받았습니다`, `Version ${version} is ready`));
   }).catch(console.warn), 8000);
 } else if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});
 if (import.meta.env.MODE === "test" || new URLSearchParams(location.search).has("debug")) Object.assign(window, { hanpen: { editor, view, files, commands } });

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 (2026-12-30)
+
+- 업데이트가 끝나면 모든 창에서 열려 있던 문서를 다시 엽니다. 이 버전에서 설치하는 업데이트부터 적용됩니다. After an update, the documents of every window are opened again. This works for updates installed from this version on.
+- 다른 창에 저장하지 않은 내용이 있으면 업데이트를 설치하지 않고 알려 줍니다. 전에는 묻지 않고 그 창을 닫았습니다. An update is not installed while another window has unsaved changes. Before, that window was closed without asking.
+- Windows 앱에 끌어다 놓은 문서도 원래 파일에 바로 저장합니다. Documents that are dropped on the Windows app are saved to their own file.
+
 ## 0.3.1 (2026-12-30)
 
 - 쪽의 글씨가 뿌옇게 보이던 문제를 고쳤습니다. Text on the pages is sharp again.

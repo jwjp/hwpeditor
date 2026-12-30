@@ -36,6 +36,8 @@ async function askPassword(name: string, wrong: boolean): Promise<string | undef
 
 export class Files {
   private editor: Editor;
+  /** The file that the document came from, also when it cannot be saved there. */
+  source: FileSystemFileHandle | null = null;
   onOpened = () => {};
   progress: (part: number | null, text?: string) => void = () => {};
 
@@ -103,6 +105,7 @@ export class Files {
       const locked = kind === "hwp" && (JSON.parse(raw.convertToEditable()) as { converted?: boolean }).converted === true;
       this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: kind === "pdf" ? undefined : password, dirty: dirty || kind === "pdf" });
       this.editor.readOnly = locked;
+      this.source = handle;
       this.onOpened();
       this.progress(null);
       if (locked) toast(L("배포용 문서라서 읽기만 할 수 있습니다.", "This document was locked by its author, so it is read-only."), { time: 9000 });
@@ -177,7 +180,7 @@ export class Files {
         const file = await handle.createWritable();
         await file.write(bytes as BufferSource);
         await file.close();
-        editor.handle = handle;
+        editor.handle = this.source = handle;
         editor.name = handle.name;
       } else {
         download(bytes as BlobPart, name, "application/octet-stream");

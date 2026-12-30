@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "hanpen"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rfd",
  "serde",
@@ -1195,6 +1195,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-updater",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]
