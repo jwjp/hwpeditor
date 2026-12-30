@@ -71,7 +71,7 @@ export class Home {
     const refresh = () => void this.show();
     list.replaceChildren(
       ...(drafts.length ? [h("section", { class: "shelf drafts" }, h("h2", {}, L("저장하지 못한 문서", "Unsaved work")), ...drafts.map((draft) => h("div", { class: "draft" }, icon("history"), h("div", {}, h("strong", {}, draft.name || L("제목 없음", "Untitled")), h("small", {}, ago(draft.time))),
-        h("button", { type: "button", class: "button primary small", onclick: async () => { if ((await this.files.mayLeave()) && (await this.files.open(draft.bytes, draft.name || L("제목 없음.hwpx", "Untitled.hwpx"), draft.handle, true, draft.format))) void dropDraft(draft.id); } }, L("이어서 쓰기", "Continue")),
+        h("button", { type: "button", class: "button primary small", onclick: async () => { if (await this.files.mayLeave()) await this.files.openDraft(draft); } }, L("이어서 쓰기", "Continue")),
         h("button", { type: "button", class: "button small", onclick: () => void dropDraft(draft.id).then(refresh) }, L("버리기", "Discard")))))] : []),
       ...(files.length ? [h("section", { class: "shelf" }, h("h2", {}, L("최근 문서", "Recent documents")), h("div", { class: "recent-grid" }, ...files.map((file) => h("div", { class: "recent-file" },
         h("button", { type: "button", onclick: () => void this.reopen(file) }, file.thumb ? h("img", { src: file.thumb, alt: "" }) : h("span", { class: "sketch" }), h("strong", {}, file.name), h("small", {}, ago(file.time))),

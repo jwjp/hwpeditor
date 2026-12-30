@@ -87,6 +87,43 @@ test("keeps unsaved work", async ({ app, page }) => {
   expect(await app.text()).toContain("잃어버리면 안 되는 글");
 });
 
+test("keeps unsaved work of a protected document, locked", async ({ app, page }) => {
+  const draft = () => page.evaluate(() => new Promise<{ locked: boolean; start: string } | null>((resolve) => {
+    const request = indexedDB.open("hanpen");
+    request.onsuccess = () => {
+      const all = request.result.transaction("drafts").objectStore("drafts").getAll();
+      all.onsuccess = () => { request.result.close(); const one = all.result[0]; resolve(one ? { locked: !!one.lock, start: String.fromCharCode(...one.bytes.subarray(0, 2)) } : null); };
+    };
+  }));
+  await app.start();
+  await page.keyboard.type("잠근 글");
+  await expect.poll(draft, { timeout: 15_000 }).toEqual({ locked: false, start: "PK" });
+  await app.menu("파일", "문서 암호");
+  await page.getByLabel("새 암호").fill("hanpen1");
+  await page.getByLabel("다시 입력").fill("hanpen1");
+  await page.getByRole("button", { name: "확인" }).click();
+  await expect.poll(async () => (await draft())?.locked).toBe(true);
+  expect((await draft())!.start).not.toBe("PK");
+
+  page.on("dialog", (dialog) => void dialog.accept());
+  // Twice, because continued work is not saved yet either.
+  for (let round = 0; round < 2; round++) {
+    await page.reload();
+    await page.getByRole("button", { name: "이어서 쓰기" }).click();
+    if (!round) {
+      await page.getByLabel("암호", { exact: true }).fill("wrong");
+      await page.getByRole("button", { name: "열기", exact: true }).click();
+      await expect(page.locator("dialog .error")).toBeVisible();
+    }
+    await page.getByLabel("암호", { exact: true }).fill("hanpen1");
+    await page.getByRole("button", { name: "열기", exact: true }).click();
+    await app.ready();
+    expect(await app.text()).toContain("잠근 글");
+    expect(await app.read((editor) => [editor.password, editor.dirty])).toEqual(["hanpen1", true]);
+    await expect.poll(async () => (await draft())?.locked).toBe(true);
+  }
+});
+
 test("refuses files that are not documents", async ({ app, page }) => {
   await app.start();
   await app.open("x.hwp", Buffer.from("not a document"));

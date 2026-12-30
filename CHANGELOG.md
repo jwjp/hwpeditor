@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3 (2026-12-30)
+
+- 암호가 걸린 문서도 쓰는 중에 임시 저장하고, 예기치 않게 닫히면 이어서 쓸 수 있습니다. 임시 저장본은 문서의 암호로 잠급니다. Unsaved work on documents with a password is kept too, locked with that password, and can be continued after an unexpected end.
+- 문서에 암호를 걸면 이미 있던 임시 저장본도 바로 잠그고, 저장하면 최근 문서 목록에서 뺍니다. Setting a password also locks a draft that is already there, and saving takes the document off the recent list.
+- 이어서 쓰기로 연 문서를 저장하기 전에 다시 닫혀도 내용이 남습니다. Work that was continued stays kept until it is saved.
+
 ## 0.3.2 (2026-12-30)
 
 - 업데이트가 끝나면 모든 창에서 열려 있던 문서를 다시 엽니다. 이 버전에서 설치하는 업데이트부터 적용됩니다. After an update, the documents of every window are opened again. This works for updates installed from this version on.
