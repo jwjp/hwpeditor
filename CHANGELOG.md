@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-31)
+
+- 워드(DOCX), 마크다운, 텍스트 파일을 열어 한글 문서로 바꿉니다. 제목, 목록, 표, 그림, 각주, 수식, 머리말, 용지를 옮깁니다. Word (DOCX), Markdown and text files can be opened and become Hangul documents, with their headings, lists, tables, pictures, notes, formulas, headers and paper.
+- 웹 페이지나 ChatGPT, Claude의 답변을 붙여 넣으면 제목, 목록, 링크, 코드가 살아 있습니다. 마크다운 글을 붙여 넣으면 서식으로 바꿀지 물어봅니다. Pasted web pages and answers of ChatGPT or Claude keep their headings, lists, links and code. Pasted Markdown can be turned into formatting.
+- 제목으로 차례를 만들고, 쪽이 바뀌면 새로 고칩니다. A table of contents from the headings, which can be brought up to date.
+- 표와 그림의 캡션, 다른 문서 끼워 넣기, 글을 표로 바꾸기, 표의 줄과 칸 바꾸기, 글자만 붙이기(`Ctrl+Shift+V`), 쪽을 그림(PNG)으로 저장. Captions, inserting another document, turning text into a table, swapping rows and columns, pasting text only (`Ctrl+Shift+V`), saving pages as pictures (PNG).
+- 번호가 보이지 않는 개요도 개요 창에 나옵니다. The outline panel also lists headings whose level shows no number.
+
 ## 0.3.3 (2026-12-30)
 
 - 암호가 걸린 문서도 쓰는 중에 임시 저장하고, 예기치 않게 닫히면 이어서 쓸 수 있습니다. 임시 저장본은 문서의 암호로 잠급니다. Unsaved work on documents with a password is kept too, locked with that password, and can be continued after an unexpected end.

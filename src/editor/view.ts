@@ -696,6 +696,8 @@ export class PageView {
     });
     input.addEventListener("keydown", (event) => {
       if (event.isComposing || event.keyCode === 229) return;
+      // Browsers paste with this key as well, but their event does not tell.
+      this.plainPaste = event.shiftKey && (event.ctrlKey || event.metaKey) && event.code === "KeyV";
       if (this.onKey(event) || this.key(event)) event.preventDefault();
     });
     for (const type of ["copy", "cut"] as const) {
@@ -715,12 +717,14 @@ export class PageView {
       const text = data.getData("text/plain");
       const images = [...data.files].filter((file) => file.type.startsWith("image/"));
       if (images.length && !text && editor.clip?.kind !== "object") return this.onImage(images, null);
-      editor.paste(text, data.getData("text/html"));
+      editor.paste(text, data.getData("text/html"), this.plainPaste);
+      this.plainPaste = false;
     });
     input.addEventListener("focus", () => this.scroller.classList.add("focused"));
     input.addEventListener("blur", () => this.scroller.classList.remove("focused"));
   }
 
+  private plainPaste = false;
   private key(event: KeyboardEvent): boolean {
     const { editor } = this;
     const { key, shiftKey: shift } = event;

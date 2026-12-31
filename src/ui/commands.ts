@@ -8,7 +8,7 @@ import { printDocument } from "../io/print.ts";
 import * as dialogs from "./dialogs.ts";
 import * as tools from "./tools.ts";
 import type { IconName } from "./icons.ts";
-import type { MenuEntry } from "./kit.ts";
+import { toast, type MenuEntry } from "./kit.ts";
 
 export interface Command { id: string; label: string; icon?: IconName; keys?: string; run: () => void; on?: () => boolean; off?: () => boolean; danger?: boolean }
 export interface Shell {
@@ -38,6 +38,7 @@ export function makeCommands(shell: Shell) {
   add("print", L("인쇄, PDF로 저장", "Print or save as PDF"), () => void printDocument(editor), { icon: "print", keys: "Mod+P" });
   add("export-docx", L("워드(DOCX)로 저장", "Save as Word (DOCX)"), () => void tools.exportAs(editor, "docx"), { icon: "drop", off: locked });
   add("export-md", L("마크다운으로 저장", "Save as Markdown"), () => void tools.exportAs(editor, "md"), { icon: "drop", off: locked });
+  add("export-png", L("그림(PNG)으로 저장", "Save as pictures (PNG)"), () => void tools.exportImages(editor, files, view.page), { icon: "image", off: () => !editor.ready });
   add("compare", L("다른 문서와 비교", "Compare with another document"), () => tools.compare(editor, files, shell.findText), { icon: "columns" });
   add("privacy", L("개인정보 가리기", "Hide personal data"), () => void tools.hidePersonal(editor), { icon: "eye", off: locked });
   add("spell", L("맞춤법 검사", "Check spelling"), () => shell.panel("spell"), { icon: "spell", keys: "F8" });
@@ -50,6 +51,7 @@ export function makeCommands(shell: Shell) {
   add("cut", L("오려 두기", "Cut"), clip("cut"), { keys: "Mod+X" });
   add("copy", L("복사", "Copy"), clip("copy"), { keys: "Mod+C" });
   add("paste", L("붙이기", "Paste"), () => void pasteFromMenu(editor, view), { keys: "Mod+V" });
+  add("paste-text", L("글자만 붙이기", "Paste text only"), () => void pasteFromMenu(editor, view, true), { keys: "Mod+Shift+V", off: locked });
   add("select-all", L("모두 고르기", "Select all"), () => editor.selectAll(), { keys: "Mod+A" });
   add("find", L("찾기, 바꾸기", "Find and replace"), () => shell.panel("find"), { icon: "search", keys: "Mod+F" });
   add("paint", L("모양 복사", "Copy format"), () => (editor.painter ? ((editor.painter = null), editor.emit("selection")) : editor.pickFormat()), { icon: "brush", keys: "Alt+C", on: () => !!editor.painter });
@@ -74,6 +76,10 @@ export function makeCommands(shell: Shell) {
   add("outdent", L("내어쓰기", "Decrease indent"), () => editor.indent(-1), { icon: "outdent" });
 
   add("insert-table", L("표", "Table"), () => dialogs.insertTable(editor, 3, 3), { icon: "table" });
+  add("insert-document", L("다른 문서", "Another document"), () => tools.insertDocument(editor, files), { icon: "file", off: locked });
+  add("insert-markdown", L("마크다운", "Markdown"), () => void tools.insertMarkdown(editor), { icon: "memo", off: locked });
+  add("contents", L("차례", "Table of contents"), () => void dialogs.insertContents(editor), { icon: "outline", off: locked });
+  add("caption", L("캡션", "Caption"), () => void dialogs.editCaption(editor), { icon: "textbox", off: () => locked() || (!editor.table && editor.object?.type !== "image") });
   add("insert-image", L("그림", "Picture"), () => dialogs.pickImages(editor), { icon: "image" });
   for (const [kind, label] of [["textbox", L("글상자", "Text box")], ["rectangle", L("사각형", "Rectangle")], ["roundrect", L("둥근 사각형", "Rounded rectangle")], ["ellipse", L("타원", "Ellipse")], ["line", L("선", "Line")], ["arrow", L("화살표", "Arrow")]] as const) {
     add(`insert-${kind}`, label, () => dialogs.insertShape(editor, view, kind), { icon: kind === "textbox" ? "textbox" : "shape" });
@@ -150,6 +156,15 @@ export function makeCommands(shell: Shell) {
   add("split", L("셀 나누기", "Split cells"), () => void dialogs.splitCells(editor), { icon: "split", off: noTable });
   table("same-width", L("칸 너비 같게", "Equal column widths"), (path, { row, col, r1, c1 }) => editor.doc.raw.equalizeTableCellSizesByPath(...at(), path, row, col, r1, c1, "width"), { off: noBlock });
   table("same-height", L("줄 높이 같게", "Equal row heights"), (path, { row, col, r1, c1 }) => editor.doc.raw.equalizeTableCellSizesByPath(...at(), path, row, col, r1, c1, "height"), { off: noBlock });
+  add("transpose", L("줄과 칸 바꾸기", "Swap rows and columns"), () => {
+    const table = editor.table!;
+    if (table.path.length > 1) return toast(L("표 안의 표에서는 쓸 수 없습니다", "This does not work in nested tables"));
+    editor.change(L("줄과 칸 바꾸기", "Swap rows and columns"), () => {
+      done(editor.doc.raw.transposeTableCellsInPlace(table.sec, table.para, table.path[0].controlIndex));
+      editor.select({ ctx: editor.doc.cellCtx(table, 0), p: 0, o: 0 });
+    });
+  }, { off: noTable });
+  add("to-table", L("글을 표로 바꾸기", "Turn text into a table"), () => void tools.textToTable(editor), { icon: "table", off: () => locked() || (editor.ctx.t !== "body" && editor.ctx.t !== "cell") });
   add("formula", L("계산식", "Formula"), () => void dialogs.tableFormula(editor), { icon: "formula", off: noTable });
 
   const order = (id: string, label: string, operation: string, icon?: IconName) => add(id, label, () => {
@@ -188,26 +203,26 @@ export function makeCommands(shell: Shell) {
     return { label: command.label, icon: command.icon, keys: command.keys && keyLabel(command.keys), run: command.run, checked: command.on ? state(command.on) : undefined, disabled: state(command.off), danger: command.danger };
   };
   const menus: [string, string[]][] = [
-    [L("파일", "File"), ["new", "open", "-", "save", "save-hwpx", "save-hwp", "export-docx", "export-md", "-", "print", "-", "info", "password"]],
-    [L("편집", "Edit"), ["undo", "redo", "-", "cut", "copy", "paste", "select-all", "-", "find", "-", "paint", "clear-format"]],
+    [L("파일", "File"), ["new", "open", "-", "save", "save-hwpx", "save-hwp", "export-docx", "export-md", "export-png", "-", "print", "-", "info", "password"]],
+    [L("편집", "Edit"), ["undo", "redo", "-", "cut", "copy", "paste", "paste-text", "select-all", "-", "find", "-", "paint", "clear-format"]],
     [L("보기", "View"), ["pages", "outline", "form", "memos", "inspector", "-", "zoom-in", "zoom-out", "zoom-100", "fit-width", "fit-page", "-", "marks", "codes", "-", "theme", "dark-paper"]],
-    [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "memo", "bookmark", "field", "-", "overlap", "ruby", "date"]],
+    [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "memo", "bookmark", "field", "-", "contents", "caption", "insert-document", "insert-markdown", "-", "overlap", "ruby", "date"]],
     [L("서식", "Format"), ["bold", "italic", "underline", "strike", "sup", "sub", "-", "bigger", "smaller", "-", "justify", "left", "center", "right", "distribute", "-", "bullets", "numbers", "indent", "outdent"]],
     [L("쪽", "Page"), ["page-setup", "-", "header", "footer", "-", "page-break", "column-break", "section-break"]],
-    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "formula"]],
+    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "caption", "transpose", "to-table", "formula"]],
     [L("도구", "Tools"), ["spell", "privacy", "compare"]],
     [L("도움말", "Help"), ["palette", "shortcuts", "-", "about"]],
   ];
   const context = (): MenuEntry[] => {
     const ids = ["cut", "copy", "paste", "-"];
-    if (editor.object && editor.object.type !== "table") ids.push("to-front", "to-back", "-", "delete-object");
-    else if (editor.table) ids.push("row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "formula", "-", "table-delete");
+    if (editor.object && editor.object.type !== "table") ids.push(...(editor.object.type === "image" ? ["caption", "-"] : []), "to-front", "to-back", "-", "delete-object");
+    else if (editor.table) ids.push("row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "caption", "formula", "-", "table-delete");
     else ids.push("link", "memo", "bookmark", "-", "select-all");
     return ids.map(entry);
   };
 
   const byKey = new Map<string, Command>();
-  for (const command of all.values()) if (command.keys && !["cut", "copy", "paste"].includes(command.id)) byKey.set(command.keys.toLowerCase(), command);
+  for (const command of all.values()) if (command.keys && !["cut", "copy", "paste", "paste-text"].includes(command.id)) byKey.set(command.keys.toLowerCase(), command);
   byKey.set("mod+y", get("redo"));
   byKey.set("mod+h", get("find"));
   const onKey = (event: KeyboardEvent): boolean => {
@@ -226,7 +241,7 @@ export const keyLabel = (keys: string) => (isMac
   ? keys.replace("Mod+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
   : keys.replace("Mod", "Ctrl")).replace("Down", "↓").replace("Right", "→");
 
-async function pasteFromMenu(editor: Editor, view: PageView) {
+async function pasteFromMenu(editor: Editor, view: PageView, plain = false) {
   view.focus();
   try {
     const items = await navigator.clipboard.read();
@@ -240,10 +255,10 @@ async function pasteFromMenu(editor: Editor, view: PageView) {
         else if (type.startsWith("image/")) images.push(new File([blob], "image.png", { type }));
       }
     }
-    if (images.length && !text) await dialogs.insertImages(editor, images, null);
-    else editor.paste(text, html);
+    if (images.length && !text && !plain) await dialogs.insertImages(editor, images, null);
+    else editor.paste(text, html, plain);
   } catch {
     // Without permission only what was copied here is known.
-    editor.paste(editor.clip && "text" in editor.clip ? editor.clip.text : "", "");
+    editor.paste(editor.clip && "text" in editor.clip ? editor.clip.text : "", "", plain);
   }
 }

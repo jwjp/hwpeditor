@@ -123,7 +123,7 @@ export class Panels {
   // Outline
 
   private outline() {
-    const { outline } = JSON.parse(this.editor.doc.raw.getOutlineNavigation()) as { outline: { level: number; number: string; title: string; page: number; section: number; paragraph: number }[] };
+    const outline = this.editor.doc.outline();
     this.body.replaceChildren(...(outline.length
       ? outline.map((item) => h("button", { type: "button", class: "item", style: { paddingLeft: `${8 + (item.level - 1) * 14}px` }, onclick: () => this.go({ ctx: { t: "body", sec: item.section }, p: item.paragraph, o: 0 }) }, h("b", {}, item.number), h("span", {}, item.title || L("(빈 제목)", "(empty)")), h("small", {}, String(item.page))))
       : [empty(L("개요가 없습니다", "No outline yet"), L("도구 모음의 스타일에서 ‘개요 1’ 같은 스타일을 고르면 여기에 제목이 모입니다.", "Choose styles such as “Outline 1” in the toolbar, and the headings appear here."))]));

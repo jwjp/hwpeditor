@@ -1,6 +1,8 @@
+import { unzipSync } from "fflate";
 import type { Editor } from "../editor/editor.ts";
 import { HwpDocument, startEngine } from "../engine/engine.ts";
 import { readModel, type Model } from "../convert/model.ts";
+import { decodeText, fromText } from "../convert/from-text.ts";
 import { L } from "../i18n.ts";
 import { dialog, field, textInput, toast } from "../ui/kit.ts";
 import { debounce, download, h } from "../util.ts";
@@ -8,22 +10,42 @@ import { lock, unlock } from "./lock.ts";
 import { dropDraft, forget, remember, saveDraft, type Draft } from "./store.ts";
 import { writeDocument } from "./write.ts";
 
-export type Kind = "hwp" | "hwpx" | "hml" | "pdf";
+export type Kind = "hwp" | "hwpx" | "hml" | "pdf" | "docx" | "md" | "txt";
+/** Everything that can be opened, for the inputs that choose files. */
+export const ACCEPT = ".hwp,.hwpx,.hml,.hwt,.hwtx,.docx,.pdf,.md,.markdown,.txt";
+/** These become a new document, because they cannot be written back. */
+const FOREIGN: Kind[] = ["pdf", "docx", "md", "txt"];
+const holds = (bytes: Uint8Array, name: string) => { try { return Object.keys(unzipSync(bytes, { filter: (file) => file.name === name })).length > 0; } catch { return false; } };
 
-/** Tells the format from the content, because names are often wrong. */
-export function kindOf(bytes: Uint8Array): Kind | null {
+/** Old and protected files of Word come in the same container as HWP. Names in it are stored in two bytes a letter. */
+export function wordFile(bytes: Uint8Array): "old" | "locked" | null {
+  const has = (name: string) => {
+    for (let at = bytes.indexOf(name.charCodeAt(0)); at >= 0; at = bytes.indexOf(name.charCodeAt(0), at + 1)) {
+      let index = 0;
+      while (index < name.length && bytes[at + index * 2] === name.charCodeAt(index) && bytes[at + index * 2 + 1] === 0) index++;
+      if (index === name.length) return true;
+    }
+    return false;
+  };
+  if (bytes[0] !== 0xd0 || has("FileHeader")) return null;
+  return has("EncryptedPackage") ? "locked" : has("WordDocument") ? "old" : null;
+}
+/** Tells the format from the content, because names are often wrong. Only plain text has nothing else to go by. */
+export function kindOf(bytes: Uint8Array, name = ""): Kind | null {
   const start = (length: number, from = 0) => String.fromCharCode(...bytes.subarray(from, from + length));
-  if (start(8) === "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" || start(17) === "HWP Document File") return "hwp";
+  if (start(8) === "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" || start(17) === "HWP Document File") return wordFile(bytes) ? null : "hwp";
   if (start(5) === "%PDF-") return "pdf";
-  if (start(2) === "PK") return start(200).includes("application/hwp+zip") || start(4000).includes("Contents/") || start(200).includes("mimetype") ? "hwpx" : null;
+  if (start(2) === "PK") return start(200).includes("application/hwp+zip") || start(4000).includes("Contents/") || start(200).includes("mimetype") ? "hwpx" : holds(bytes, "word/document.xml") ? "docx" : null;
   if (/<\?xml[\s\S]*<HWPML/i.test(start(2000))) return "hml";
+  const text = /\.(md|markdown|txt)$/i.exec(name)?.[1].toLowerCase();
+  if (text && (/^(\xFF\xFE|\xFE\xFF)/.test(start(2)) || !bytes.subarray(0, 8000).includes(0))) return text === "txt" ? "txt" : "md";
   return null;
 }
 
 const message = (error: unknown) => String((error as Error)?.message ?? error);
 const needsPassword = (error: unknown) => /비밀번호가 필요한|PASSWORD_REQUIRED/i.test(message(error));
 const wrongPassword = (error: unknown) => /비밀번호가 일치하지 않|PASSWORD_INVALID/i.test(message(error));
-export const baseName = (name: string) => name.replace(/\.(hwpx?|hml|hwt|hwtx|pdf)$/i, "");
+export const baseName = (name: string) => name.replace(/\.(hwpx?|hml|hwt|hwtx|pdf|docx|md|markdown|txt)$/i, "");
 
 async function askPassword(name: string, wrong: boolean): Promise<string | undefined> {
   const input = textInput("", { type: "password", autocomplete: "off", required: true });
@@ -33,6 +55,15 @@ async function askPassword(name: string, wrong: boolean): Promise<string | undef
     ok: L("열기", "Open"),
     read: () => input.value || undefined,
   });
+}
+
+async function readForeign(bytes: Uint8Array, kind: "docx" | "md" | "txt"): Promise<Model> {
+  if (kind === "docx") return (await import("../convert/from-docx.ts")).fromDocx(bytes);
+  return kind === "txt" ? fromText(decodeText(bytes)) : readMarkdown(decodeText(bytes));
+}
+export async function readMarkdown(text: string): Promise<Model> {
+  const [{ fromMarkdown }, { fromHtml }] = await Promise.all([import("../convert/from-markdown.ts"), import("../convert/from-html.ts")]);
+  return fromMarkdown(text, (html) => fromHtml(html).sections[0].blocks);
 }
 
 export class Files {
@@ -60,7 +91,11 @@ export class Files {
   }
 
   /** Reads a document without showing it, and asks for its password if there is one. */
-  private async load(bytes: Uint8Array, name: string, kind: Kind): Promise<{ raw: HwpDocument; password?: string } | null> {
+  private async load(bytes: Uint8Array, name: string, kind: Kind): Promise<{ raw: HwpDocument; password?: string; lost?: number } | null> {
+    if (kind === "docx" || kind === "md" || kind === "txt") {
+      const { buildDocument } = await import("../convert/build.ts");
+      return buildDocument(await readForeign(bytes, kind), baseName(name));
+    }
     let password: string | undefined;
     for (;;) {
       try {
@@ -80,17 +115,28 @@ export class Files {
   /** The content of another document, for comparing. */
   async readOther(file: File): Promise<Model | null> {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const kind = kindOf(bytes);
-    if (!kind) throw new Error(L("한글 문서나 PDF가 아닙니다", "It is not a Hangul document or a PDF"));
+    const kind = kindOf(bytes, file.name);
+    if (!kind) throw new Error(L("열 수 없는 형식입니다", "This format cannot be opened"));
     const loaded = await this.load(bytes, file.name, kind);
     if (!loaded) return null;
     try { return readModel(loaded.raw.exportHwpx()); } finally { loaded.raw.free(); }
   }
+  /** Another document to put into this one: as it is, or its content if it comes from another format. The caller frees `raw`. */
+  async readPart(file: File): Promise<{ raw?: HwpDocument; model?: Model } | null> {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const kind = kindOf(bytes, file.name);
+    if (!kind) throw new Error(L("열 수 없는 형식입니다", "This format cannot be opened"));
+    if (kind === "docx" || kind === "md" || kind === "txt") return { model: await readForeign(bytes, kind) };
+    const loaded = await this.load(bytes, file.name, kind);
+    return loaded && { raw: loaded.raw };
+  }
 
   async open(bytes: Uint8Array, name: string, handle: FileSystemFileHandle | null = null, dirty = false, format?: "hwp" | "hwpx", newPassword?: string): Promise<boolean> {
-    const kind = kindOf(bytes);
+    const kind = kindOf(bytes, name);
     if (!kind) {
-      toast(L("한글 문서가 아닙니다. HWP, HWPX, HML, PDF 파일을 열 수 있습니다.", "This is not a Hangul document. HWP, HWPX, HML and PDF files can be opened."), { kind: "error" });
+      const word = wordFile(bytes);
+      toast(word === "locked" ? L("암호가 걸린 오피스 문서입니다. 워드에서 암호를 풀고 저장한 뒤 열어 주세요.", "This Office document has a password. Remove it in Word first.") : word ? L("옛 워드 형식(DOC)은 열 수 없습니다. 워드에서 DOCX로 저장한 뒤 열어 주세요.", "The old Word format (DOC) cannot be opened. Save it as DOCX in Word first.")
+        : L("열 수 없는 파일입니다. HWP, HWPX, HML, DOCX, PDF, 마크다운, 텍스트 파일을 열 수 있습니다.", "This file cannot be opened. HWP, HWPX, HML, DOCX, PDF, Markdown and text files can."), { kind: "error" });
       return false;
     }
     try {
@@ -100,18 +146,22 @@ export class Files {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const loaded = await this.load(bytes, name, kind);
       if (!loaded) return false;
-      const { raw, password } = loaded;
+      const { raw, password, lost } = loaded, foreign = FOREIGN.includes(kind);
       if (!raw.pageCount()) throw new Error(L("쪽이 없는 문서입니다", "The document has no pages"));
       // Only documents that were locked for distribution are converted by this.
       const locked = kind === "hwp" && (JSON.parse(raw.convertToEditable()) as { converted?: boolean }).converted === true;
-      this.editor.open(raw, kind === "pdf" ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: kind === "pdf" ? undefined : newPassword ?? password, dirty: dirty || kind === "pdf" });
+      this.editor.open(raw, foreign ? baseName(name) : name, { handle: kind === "hwp" || kind === "hwpx" ? handle : null, format: format ?? (kind === "hwp" ? "hwp" : "hwpx"), password: foreign ? undefined : newPassword ?? password, dirty: dirty || foreign });
       this.editor.readOnly = locked;
       this.source = handle;
       this.onOpened();
       this.progress(null);
       if (locked) toast(L("배포용 문서라서 읽기만 할 수 있습니다.", "This document was locked by its author, so it is read-only."), { time: 9000 });
       if (kind === "pdf") toast(L("PDF를 한글 문서로 바꿨습니다. 글꼴과 배치가 조금 다를 수 있습니다.", "The PDF was converted. Fonts and layout may differ a little."), { time: 9000 });
-      if (kind !== "pdf" && password === undefined && !dirty) void this.addRecent(bytes);
+      else if (foreign) {
+        toast((kind === "docx" ? L("워드 문서를 한글 문서로 바꿨습니다. 글꼴과 배치가 조금 다를 수 있습니다.", "The Word document was converted. Fonts and layout may differ a little.") : L("한글 문서로 바꿨습니다. 저장하면 HWPX 파일이 됩니다.", "Converted. Saving makes an HWPX file."))
+          + (lost ? L(` 옮기지 못한 그림이나 개체가 ${lost}개 있습니다.`, ` ${lost} picture(s) or object(s) could not be converted.`) : ""), { time: 9000 });
+      }
+      if (!foreign && password === undefined && !dirty) void this.addRecent(bytes);
       return true;
     } catch (error) {
       console.error(error);
@@ -147,13 +197,13 @@ export class Files {
   async pick() {
     if (window.showOpenFilePicker) {
       try {
-        const [handle] = await window.showOpenFilePicker({ types: [{ description: L("한글 문서, PDF", "Hangul documents, PDF"), accept: { "application/x-hwp": [".hwp", ".hwpx", ".hml", ".hwt", ".hwtx"], "application/pdf": [".pdf"] } }] });
+        const [handle] = await window.showOpenFilePicker({ types: [{ description: L("한글, 워드, PDF, 텍스트", "Hangul, Word, PDF, text"), accept: { "application/x-hwp": [".hwp", ".hwpx", ".hml", ".hwt", ".hwtx"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"], "application/pdf": [".pdf"], "text/plain": [".md", ".markdown", ".txt"] } }] });
         return void (await this.openFile(await handle.getFile(), handle));
       } catch (error) {
         if ((error as Error).name === "AbortError") return;
       }
     }
-    const input = h("input", { type: "file", accept: ".hwp,.hwpx,.hml,.hwt,.hwtx,.pdf", onchange: () => { if (input.files?.[0]) void this.openFile(input.files[0]); } });
+    const input = h("input", { type: "file", accept: ACCEPT, onchange: () => { if (input.files?.[0]) void this.openFile(input.files[0]); } });
     input.click();
   }
 

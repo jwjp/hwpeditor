@@ -16,15 +16,37 @@ export interface Head { kind: "bullet" | "number"; list: string; level: number; 
 export interface Para {
   kind: "para"; inlines: Inline[]; char: Char; align: string; left: number; right: number; first: number; before: number; after: number;
   line: { exact: boolean; value: number }; outline: number; head: Head | null; breakBefore: boolean; box: Box | null; keepNext: boolean;
+  /** Whether lines end between words or between any two letters, where the source tells. */
+  wrap?: "word" | "char";
 }
 export interface TableCell { row: number; col: number; rows: number; cols: number; width: number; height: number; blocks: Block[]; box: Box; valign: string; header: boolean }
-export interface Table { kind: "table"; rows: number; cols: number; cells: TableCell[]; align: string; framed: boolean }
+export interface Table { kind: "table"; rows: number; cols: number; cells: TableCell[]; align: string; framed: boolean;
+  /** Space above and below, where it is not the usual one. */
+  gap?: number }
 export type Block = Para | Table;
 export interface Band { apply: "BOTH" | "EVEN" | "ODD"; blocks: Block[] }
 export interface Section { width: number; height: number; margin: Record<"left" | "right" | "top" | "bottom" | "header" | "footer", number>; columns: number; gap: number; blocks: Block[]; headers: Band[]; footers: Band[] }
 export interface Level { format: string; text: string; start: number }
 export interface Memo { id: number; author: string; date: string; text: string }
 export interface Model { sections: Section[]; lists: Map<string, { bullet: string | null; levels: Level[] }>; memos: Memo[]; lost: number }
+
+/** Text without a look of its own: it takes that of the place where it is put. */
+export const plainChar: Char = { font: "", latin: "", size: 0, bold: false, italic: false, underline: false, strike: false, sup: false, sub: false, color: "", shade: "", ratio: 100, spacing: 0, dot: false };
+export const makePara = (inlines: Inline[], more: Partial<Para> = {}): Para => ({ kind: "para", inlines, char: plainChar, align: "JUSTIFY", left: 0, right: 0, first: 0, before: 0, after: 0, line: { exact: false, value: 0 }, outline: 0, head: null, breakBefore: false, box: null, keepNext: false, ...more });
+export const makeText = (text: string, char: Char = plainChar, link?: string): Inline => ({ kind: "text", text, char, link });
+export const makeSection = (blocks: Block[] = []): Section => ({ width: 595, height: 842, margin: { left: 85, right: 85, top: 57, bottom: 42, header: 42, footer: 42 }, columns: 1, gap: 0, blocks, headers: [], footers: [] });
+export const edgeOf = (color: string, width = 0.34): Edge => ({ width, color, style: "SOLID" });
+const LINE = edgeOf("#000000");
+export const GRID: Box = { left: LINE, right: LINE, top: LINE, bottom: LINE, fill: "" };
+/** Sizes of headings where the source names none. */
+export const HEADINGS = [18, 15, 13, 12, 11, 10.5];
+export const NO_BOX: Box = { left: null, right: null, top: null, bottom: null, fill: "" };
+/** A line across the page. */
+export const makeRule = (left = 0) => makePara([], { left, char: { ...plainChar, size: 6 }, box: { ...NO_BOX, top: edgeOf("#a9b2bf", 0.5) } });
+/** A little space behind tables, where the engine leaves out that of the next paragraph. */
+export const spaceTables = (blocks: Block[]) => blocks.flatMap((block, index): Block[] => (block.kind === "table" && index < blocks.length - 1 ? [block, makePara([], { char: { ...plainChar, size: 6 }, line: { exact: false, value: 100 } })] : [block]));
+/** Only addresses that open a page, a mail or a call. */
+export const safeLink = (url: string) => (/^(https?|mailto|tel|ftp):/i.test(url.trim()) ? url.trim() : "");
 
 const pt = (value: string | undefined) => Number(value ?? 0) / 100;
 const color = (value: string | undefined) => (/^#[\da-f]{6}$/i.test(value ?? "") ? value!.toLowerCase() : "");
@@ -80,7 +102,6 @@ export function readModel(bytes: Uint8Array): Model {
     const fill = color(all(node, "winBrush")[0]?.attrs.faceColor);
     return [id, { left: edge("leftBorder"), right: edge("rightBorder"), top: edge("topBorder"), bottom: edge("bottomBorder"), fill }];
   }));
-  const noBox: Box = { left: null, right: null, top: null, bottom: null, fill: "" };
   const looks = byId("paraPr");
 
   const lists: Model["lists"] = new Map();
@@ -109,7 +130,7 @@ export function readModel(bytes: Uint8Array): Model {
   function readTable(node: Node): Table {
     const cells = elements(node).filter(({ tag }) => tag === "tr").flatMap(elements).filter(({ tag }) => tag === "tc").map((tc): TableCell => {
       const at = child(tc, "cellAddr")!.attrs, span = child(tc, "cellSpan")?.attrs, size = child(tc, "cellSz")?.attrs, list = child(tc, "subList");
-      return { row: Number(at.rowAddr), col: Number(at.colAddr), rows: Number(span?.rowSpan ?? 1), cols: Number(span?.colSpan ?? 1), width: pt(size?.width), height: pt(size?.height), blocks: readList(list), box: boxes.get(tc.attrs.borderFillIDRef) ?? noBox, valign: list?.attrs.vertAlign ?? "TOP", header: yes(tc.attrs.header) };
+      return { row: Number(at.rowAddr), col: Number(at.colAddr), rows: Number(span?.rowSpan ?? 1), cols: Number(span?.colSpan ?? 1), width: pt(size?.width), height: pt(size?.height), blocks: readList(list), box: boxes.get(tc.attrs.borderFillIDRef) ?? NO_BOX, valign: list?.attrs.vertAlign ?? "TOP", header: yes(tc.attrs.header) };
     });
     return { kind: "table", rows: Number(node.attrs.rowCnt), cols: Number(node.attrs.colCnt), cells, align: child(node, "pos")?.attrs.horzAlign ?? "LEFT", framed: false };
   }
@@ -239,7 +260,7 @@ export function readModel(bytes: Uint8Array): Model {
   let pageNumbers: { top: boolean; para: Para }[] = [];
   const names = Object.keys(files).filter((name) => /^Contents\/section\d+\.xml$/.test(name)).sort((a, b) => Number(/\d+/.exec(a)) - Number(/\d+/.exec(b)));
   const sections = names.map((name) => {
-    section = { width: 595, height: 842, margin: { left: 85, right: 85, top: 57, bottom: 42, header: 42, footer: 42 }, columns: 1, gap: 0, blocks: [], headers: [], footers: [] };
+    section = makeSection();
     pageNumbers = [];
     section.blocks = readList(child(open(name), "sec"));
     for (const { top, para } of pageNumbers) {

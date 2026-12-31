@@ -28,7 +28,7 @@ if (!desktop) writeFileSync(`${out}/sw.js`, read("scripts/sw.js").replace("__VER
 const links = `<xhtml:link rel="alternate" hreflang="ko" href="${site}"/><xhtml:link rel="alternate" hreflang="en" href="${site}en/"/>`;
 if (!desktop) writeFileSync(`${out}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${["", "en/"].map((path) => `<url><loc>${site}${path}</loc>${links}</url>`).join("\n")}\n</urlset>\n`);
 
-const packages = ["@rhwp/core", "fflate", "hunspell-wasm", "pretendard", ...["noto-serif-kr", "noto-sans-kr", "nanum-gothic", "nanum-myeongjo", "gowun-batang", "gowun-dodum", "black-han-sans", "jua"].map((name) => `@fontsource/${name}`)];
+const packages = ["@rhwp/core", "fflate", "hunspell-wasm", "marked", "pretendard", ...["noto-serif-kr", "noto-sans-kr", "nanum-gothic", "nanum-myeongjo", "gowun-batang", "gowun-dodum", "black-han-sans", "jua"].map((name) => `@fontsource/${name}`)];
 const licenses = packages.map((name) => {
   const folder = join("node_modules", name);
   const { version, license } = JSON.parse(read(join(folder, "package.json")));

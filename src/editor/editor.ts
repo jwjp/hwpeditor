@@ -1,3 +1,7 @@
+import { insertModel } from "../convert/build.ts";
+import { fromHtml, needsReader } from "../convert/from-html.ts";
+import { looksLikeMarkdown } from "../convert/from-text.ts";
+import type { Model } from "../convert/model.ts";
 import { Doc, OBJECT, comparePlace, done, pathOf, sameCtx } from "../engine/doc.ts";
 import { HwpDocument } from "../engine/engine.ts";
 import type { Cell, CellBlock, CharProps, Ctx, HitTest, ObjectRef, ParaProps, Pos, Range, Step, TableRef } from "../engine/types.ts";
@@ -785,13 +789,26 @@ export class Editor {
     return { ...copied, text };
   }
 
-  paste(text: string, html: string) {
-    const clip = this.clip;
+  /** Puts content from another format in the place of the selection. Returns how many things could not be taken over. */
+  insertContent(model: Model, label = L("붙이기", "Paste")): number {
+    return this.change(label, () => {
+      const { end, lost } = insertModel(this.doc, this.collapsed ? this.caret : this.doc.remove(this.range), model);
+      this.place(end);
+      return lost;
+    }) ?? 0;
+  }
+  /** Called after text was pasted that could be shown with its formatting. `isLast` tells whether that is still the last change. */
+  onMarkdown = (_text: string, _isLast: () => boolean) => {};
+  paste(text: string, html: string, plain = false) {
+    if (plain) html = "";
+    const clip = plain ? null : this.clip;
     // The same text means that it was copied here, where nothing was lost on the way.
-    const own = clip && this.doc.raw.hasInternalClipboard() && (clip.kind === "object" ? !text : clip.text === text.replace(/\r\n?/g, "\n"));
+    const own = !!clip && this.doc.raw.hasInternalClipboard() && (clip.kind === "object" ? !text : clip.text === text.replace(/\r\n?/g, "\n"));
     const rows = text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n").map((row) => row.split("\t"));
     const table = this.table;
     if (table && (this.block || clip?.kind === "cells") && (rows.length > 1 || rows[0].length > 1 || clip?.kind === "cells")) return this.pasteCells(table, rows);
+    const rich = html && !own && this.ctx.t !== "hf" && this.ctx.t !== "note" && needsReader(html);
+    if (rich) return void this.insertContent(fromHtml(html));
     this.change(L("붙이기", "Paste"), () => {
       const at = this.collapsed ? this.caret : this.doc.remove(this.range);
       if (this.ctx.t === "hf" || this.ctx.t === "note") {
@@ -805,6 +822,10 @@ export class Editor {
         this.type(text);
       }
     });
+    if (!plain && !own && !this.readOnly && (this.ctx.t === "body" || this.ctx.t === "cell") && looksLikeMarkdown(text)) {
+      const step = this.undoStack[this.undoStack.length - 1];
+      this.onMarkdown(text, () => step === this.undoStack[this.undoStack.length - 1]);
+    }
   }
   private pasteControl({ ctx, p, o }: Pos) {
     if (ctx.t === "cell") return this.doc.raw.pasteInternalInCellByPath(ctx.sec, ctx.para, pathOf(ctx.path, p), o);
