@@ -59,11 +59,13 @@ export class Home {
           h("div", { class: "hero-actions" },
             h("button", { type: "button", class: "button primary large", onclick: () => void this.files.pick() }, icon("open"), L("문서 열기", "Open a document")),
             h("button", { type: "button", class: "button large", onclick: () => this.create(templates[0]) }, icon("plus"), L("새 문서", "New document"))),
-          h("small", {}, L("파일을 이 화면에 끌어다 놓아도 됩니다. HWP, HWPX, HML, DOCX, PDF, MD, TXT", "You can also drop a file anywhere. HWP, HWPX, HML, DOCX, PDF, MD, TXT"))),
+          h("small", {}, L("파일을 이 화면에 끌어다 놓아도 됩니다. HWP, HWPX, HML, DOCX, XLSX, CSV, PDF, MD, TXT", "You can also drop a file anywhere. HWP, HWPX, HML, DOCX, XLSX, CSV, PDF, MD, TXT"))),
       ),
       list,
       h("section", { class: "shelf" }, h("h2", {}, L("서식으로 시작하기", "Start from a template")),
         h("div", { class: "templates" }, ...templates.map((template) => h("button", { type: "button", class: "template", onclick: () => this.create(template) }, sketch(template), h("strong", {}, template.name), h("small", {}, template.note))))),
+      // The names are those of `scripts/pages.mjs`, which makes these pages for the web version.
+      ...(isDesktop ? [] : [h("section", { class: "shelf" }, h("h2", {}, L("이런 일도 할 수 있습니다", "What else it does")), h("nav", { class: "guides", "aria-label": L("안내", "Guides") }, ...([["word-to-hwp", L("워드를 한글로", "Word to HWP")], ["excel-to-hwp", L("엑셀 표를 한글로", "Excel to HWP")], ["markdown-to-hwp", L("AI 답변을 한글로", "AI answers to HWP")], ["hwp-to-word", L("한글을 워드로", "HWP to Word")], ["hide-personal-data", L("개인정보 가리기", "Hide personal data")]] as const).map(([path, name]) => h("a", { href: `${import.meta.env.BASE_URL}${L("", "en/")}${path}/` }, name))))]),
       h("footer", {}, h("a", { href: "https://github.com/jwjp/hwpeditor" }, "GitHub"), h("a", { href: "https://jiwon.io/officeviewer/" }, L("읽기 전용 뷰어 Officeview", "Officeview, the read-only viewer")), h("span", {}, L("한글과컴퓨터와 관련이 없는 오픈소스 프로젝트입니다.", "An open-source project, not affiliated with Hancom."))),
     );
     this.element.scrollTop = 0;

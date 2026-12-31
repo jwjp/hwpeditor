@@ -22,7 +22,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_KNOWN: usize = 100;
 const READABLE: &[&str] = &[
-    "hwp", "hwpx", "hml", "hwt", "hwtx", "pdf", "docx", "md", "markdown", "txt",
+    "hwp", "hwpx", "hml", "hwt", "hwtx", "pdf", "docx", "xlsx", "xlsm", "csv", "tsv",
+    "md", "markdown", "txt",
 ];
 const WRITABLE: &[&str] = &["hwp", "hwpx"];
 

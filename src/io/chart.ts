@@ -174,4 +174,32 @@ export function drawChart(context: CanvasRenderingContext2D, data: ChartData, fo
 }
 
 /** The chart in words, for readers who cannot see it. */
-export const describe = ({ labels, series, unit }: ChartData, title: string) => `${title ? `${title}. ` : ""}${series.map(({ name, values }) => `${series.length > 1 ? `${name}: ` : ""}${values.map((value, index) => (value === null ? "" : `${labels[index]} ${say(value)}${unit}`)).filter(Boolean).join(", ")}`).join("; ")}`.slice(0, 1000);
+const describe = ({ labels, series, unit }: ChartData) => series.map(({ name, values }) => `${series.length > 1 ? `${name}: ` : ""}${values.map((value, index) => (value === null ? "" : `${labels[index]} ${say(value)}${unit}`)).filter(Boolean).join(", ")}`).join("; ");
+
+/** What is needed to draw a chart again. `part` names the rows and columns of the table, if not all were taken. */
+export interface Recipe { form: Form; title: string; turned: boolean; totals: boolean; part: { r0: number; c0: number; r1: number; c1: number } | null }
+const FORMS: Record<Form, [string, string]> = { column: ["세로 막대 차트", "Column chart"], bar: ["가로 막대 차트", "Bar chart"], line: ["꺾은선 차트", "Line chart"], pie: ["원 차트", "Pie chart"] };
+/**
+ * The description of the picture. It tells people what the chart shows, and it is the only thing that stays with
+ * the picture in every format, so the way to draw it again is written there as well, in plain words.
+ */
+export function caption(data: ChartData, { form, title, turned, totals, part }: Recipe, korean: boolean): string {
+  const at = korean ? 0 : 1;
+  const notes = [part && [`표의 ${part.r0 + 1}~${part.r1 + 1}줄 ${part.c0 + 1}~${part.c1 + 1}칸`, `rows ${part.r0 + 1}~${part.r1 + 1} columns ${part.c0 + 1}~${part.c1 + 1} of the table`][at], turned && ["줄과 칸 바꿈", "rows and columns swapped"][at], totals && ["합계 포함", "with totals"][at]].filter(Boolean);
+  return `${FORMS[form][at]}${title ? ` 「${title.replace(/[「」]/g, "")}」` : ""}${notes.length ? ` (${notes.join(", ")})` : ""}: ${describe(data)}`.slice(0, 1000);
+}
+export function readCaption(text: string): Recipe | null {
+  const form = (Object.keys(FORMS) as Form[]).find((one) => FORMS[one].some((name) => text.startsWith(name)));
+  if (!form) return null;
+  const match = /^[^「(:]+?(?: 「([^「」]*)」)?(?: \(([^()]*)\))?: /.exec(text);
+  if (!match) return null;
+  const notes = match[2] ?? "", part = /(\d+)~(\d+)줄 (\d+)~(\d+)칸|rows (\d+)~(\d+) columns (\d+)~(\d+)/.exec(notes)?.slice(1).filter(Boolean).map((one) => Number(one) - 1);
+  return { form, title: match[1] ?? "", turned: /줄과 칸 바꿈|swapped/.test(notes), totals: /합계 포함|with totals/.test(notes), part: part ? { r0: part[0], r1: part[1], c0: part[2], c1: part[3] } : null };
+}
+/** How many of the names in a chart's description also stand in a table, from 0 to 1. */
+export function likeness(text: string, rows: string[][], recipe: Recipe): number {
+  const data = chartData(rows, recipe.turned, recipe.totals);
+  if (!data) return 0;
+  const names = [...data.labels, ...(data.series.length > 1 ? data.series.map(({ name }) => name) : [])].filter(Boolean);
+  return names.length ? names.filter((name) => text.includes(name)).length / names.length : 0;
+}
