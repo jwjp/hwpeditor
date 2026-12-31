@@ -41,6 +41,7 @@ export function makeCommands(shell: Shell) {
   add("export-png", L("그림(PNG)으로 저장", "Save as pictures (PNG)"), () => void tools.exportImages(editor, files, view.page), { icon: "image", off: () => !editor.ready });
   add("compare", L("다른 문서와 비교", "Compare with another document"), () => tools.compare(editor, files, shell.findText), { icon: "columns" });
   add("privacy", L("개인정보 가리기", "Hide personal data"), () => void tools.hidePersonal(editor), { icon: "eye", off: locked });
+  add("official", L("공문서 점검", "Check official document"), () => void tools.officialCheck(editor), { icon: "outline", off: locked });
   add("spell", L("맞춤법 검사", "Check spelling"), () => shell.panel("spell"), { icon: "spell", keys: "F8" });
   add("info", L("문서 정보, 글자 수", "Details and word count"), () => void dialogs.documentInfo(editor), { icon: "help" });
   add("password", L("문서 암호", "Document password"), () => void dialogs.askNewPassword(editor).then(() => files.keepDraft()), { icon: "lock" });
@@ -86,8 +87,8 @@ export function makeCommands(shell: Shell) {
   }
   add("link", L("링크", "Link"), () => void dialogs.editLink(editor), { icon: "link", keys: "Mod+K" });
   add("equation", L("수식", "Equation"), () => void dialogs.editEquation(editor, null), { icon: "equation" });
-  add("footnote", L("각주", "Footnote"), () => dialogs.insertNote(editor, false), { icon: "footnote" });
-  add("endnote", L("미주", "Endnote"), () => dialogs.insertNote(editor, true), { icon: "footnote" });
+  add("footnote", L("각주", "Footnote"), () => void dialogs.insertNote(editor, false), { icon: "footnote" });
+  add("endnote", L("미주", "Endnote"), () => void dialogs.insertNote(editor, true), { icon: "footnote" });
   add("memo", L("메모", "Note"), () => void dialogs.insertMemo(editor).then((added) => { if (added) shell.panel("memos"); }), { icon: "memo", keys: "Mod+Alt+M" });
   add("bookmark", L("책갈피", "Bookmark"), () => void dialogs.insertBookmark(editor), { icon: "bookmark" });
   add("field", L("누름틀", "Form field"), () => void dialogs.insertField(editor), { icon: "field" });
@@ -165,6 +166,7 @@ export function makeCommands(shell: Shell) {
     });
   }, { off: noTable });
   add("to-table", L("글을 표로 바꾸기", "Turn text into a table"), () => void tools.textToTable(editor), { icon: "table", off: () => locked() || (editor.ctx.t !== "body" && editor.ctx.t !== "cell") });
+  add("chart", L("표로 차트 만들기", "Make a chart from the table"), () => void tools.tableChart(editor), { icon: "chart", off: noTable });
   add("formula", L("계산식", "Formula"), () => void dialogs.tableFormula(editor), { icon: "formula", off: noTable });
 
   const order = (id: string, label: string, operation: string, icon?: IconName) => add(id, label, () => {
@@ -209,14 +211,14 @@ export function makeCommands(shell: Shell) {
     [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "memo", "bookmark", "field", "-", "contents", "caption", "insert-document", "insert-markdown", "-", "overlap", "ruby", "date"]],
     [L("서식", "Format"), ["bold", "italic", "underline", "strike", "sup", "sub", "-", "bigger", "smaller", "-", "justify", "left", "center", "right", "distribute", "-", "bullets", "numbers", "indent", "outdent"]],
     [L("쪽", "Page"), ["page-setup", "-", "header", "footer", "-", "page-break", "column-break", "section-break"]],
-    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "caption", "transpose", "to-table", "formula"]],
-    [L("도구", "Tools"), ["spell", "privacy", "compare"]],
+    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "caption", "transpose", "to-table", "formula", "chart"]],
+    [L("도구", "Tools"), ["spell", "official", "privacy", "compare"]],
     [L("도움말", "Help"), ["palette", "shortcuts", "-", "about"]],
   ];
   const context = (): MenuEntry[] => {
     const ids = ["cut", "copy", "paste", "-"];
     if (editor.object && editor.object.type !== "table") ids.push(...(editor.object.type === "image" ? ["caption", "-"] : []), "to-front", "to-back", "-", "delete-object");
-    else if (editor.table) ids.push("row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "caption", "formula", "-", "table-delete");
+    else if (editor.table) ids.push("row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "caption", "formula", "chart", "-", "table-delete");
     else ids.push("link", "memo", "bookmark", "-", "select-all");
     return ids.map(entry);
   };

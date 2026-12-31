@@ -87,7 +87,8 @@ const small = (id: string) => { const { label, icon: face, run } = commands.get(
 const bottom = h("footer", { class: "status" }, pageButton, counts, place, h("span", { class: "grow" }), mode, small("zoom-out"), zoom, small("zoom-in"));
 
 const readOnlyNote = h("div", { class: "notice", hidden: true }, icon("lock", 16), L("배포용 문서입니다. 읽고 인쇄할 수 있지만 고칠 수는 없습니다.", "The author locked this document. It can be read and printed, but not changed."));
-const progress = h("div", { class: "progress", hidden: true, role: "status" }, h("div", { class: "progress-card" }, seal(44), h("p", {}), h("div", { class: "bar" }, h("i", {}))));
+let stopWork: (() => void) | undefined;
+const progress = h("div", { class: "progress", hidden: true, role: "status" }, h("div", { class: "progress-card" }, seal(44), h("p", {}), h("div", { class: "bar" }, h("i", {})), h("button", { type: "button", class: "button", hidden: true, onclick: () => stopWork?.() }, L("취소", "Cancel"))));
 const drop = h("div", { class: "drop", hidden: true }, h("div", {}, icon("open", 40), h("strong", {}, L("여기에 놓으면 엽니다", "Drop to open"))));
 const main = h("div", { class: "work" }, panels.rail, panels.element, h("div", { class: "canvas" }, readOnlyNote, ruler.element, view.scroller), inspector.element);
 const app = h("div", { class: "app at-home" }, top, toolbar.element, main, bottom, start.element);
@@ -168,8 +169,10 @@ editor.onError = (error) => {
 
 // Documents
 
-files.progress = (part, text) => {
+files.progress = (part, text, stop) => {
   progress.hidden = part === null;
+  stopWork = stop;
+  progress.querySelector("button")!.hidden = !stop;
   if (part === null) return;
   progress.querySelector("p")!.textContent = text ?? L("편집 엔진을 준비하는 중 (처음 한 번)", "Getting the editor ready (first time only)");
   progress.querySelector("i")!.style.width = `${part * 100}%`;

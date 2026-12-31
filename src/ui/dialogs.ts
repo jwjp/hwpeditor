@@ -188,7 +188,6 @@ const EQUATIONS: [string, string][] = [
 ];
 export async function editEquation(editor: Editor, object: ObjectRef | null) {
   if (!object && !needsFlow(editor)) return;
-  if (!object && editor.ctx.t !== "body") return toast(L("새 수식은 본문에 넣을 수 있습니다", "New equations can be added to the main text"));
   const props = object ? (editor.doc.objectProps(object) as { script: string; fontSize: number; color: number }) : { script: "", fontSize: Number(editor.charProps.fontSize ?? 1000), color: 0 };
   const preview = h("div", { class: "equation-preview" });
   let color = props.color;
@@ -216,7 +215,7 @@ export async function editEquation(editor: Editor, object: ObjectRef | null) {
   editor.change(L("수식", "Equation"), () => {
     if (object) return editor.doc.setObjectProps(object, result);
     const { ctx, p, o } = editor.collapsed ? editor.caret : editor.doc.remove(editor.range);
-    done(editor.doc.raw.insertEquation(ctx.sec, p, o, result.script, result.fontSize, result.color));
+    editor.doc.insertEquation({ ctx, p, o }, result.script, result.fontSize, result.color);
     editor.select({ ctx, p, o: Math.min(o + 1, editor.doc.paraLength(ctx, p)) });
   });
 }
@@ -278,20 +277,20 @@ export async function insertMemo(editor: Editor): Promise<boolean> {
   });
 }
 
-export function insertNote(editor: Editor, end: boolean) {
+export async function insertNote(editor: Editor, end: boolean) {
   if (!needsFlow(editor)) return;
-  editor.change(end ? L("미주", "Endnote") : L("각주", "Footnote"), () => {
-    const { ctx, p, o } = editor.collapsed ? editor.caret : { ctx: editor.ctx, ...editor.range.b };
-    const { raw } = editor.doc;
-    if (ctx.t === "body") {
-      const { controlIdx } = done(end ? raw.insertEndnote(ctx.sec, p, editor.doc.toText(ctx, p, o)) : raw.insertFootnote(ctx.sec, p, editor.doc.toText(ctx, p, o)));
-      const note = { t: "note", sec: ctx.sec, para: p, ctl: controlIdx ?? 0 } as const;
+  const label = end ? L("미주", "Endnote") : L("각주", "Footnote"), at = editor.collapsed ? editor.caret : { ctx: editor.ctx, ...editor.range.b };
+  if (at.ctx.t === "body") {
+    editor.change(label, () => {
+      const note = { t: "note", sec: at.ctx.sec, para: at.p, ctl: editor.doc.insertNote(at, end, "") } as const;
       editor.select({ ctx: note, p: 0, o: editor.doc.paraLength(note, 0) });
-    } else if (ctx.t === "cell") {
-      const path = pathOf(ctx.path, p);
-      done(end ? raw.insertEndnoteByPath(ctx.sec, ctx.para, path, editor.doc.toText(ctx, p, o)) : raw.insertFootnoteByPath(ctx.sec, ctx.para, path, editor.doc.toText(ctx, p, o)));
-    }
-  });
+    });
+    return;
+  }
+  // The caret cannot go into notes of cells, so their text is asked for here.
+  const text = h("textarea", { rows: 4, required: true });
+  if (!(await dialog({ title: label, ok: L("넣기", "Insert"), body: field(L("내용", "Text"), text, L("표 안의 각주와 미주는 넣은 뒤에 글을 고칠 수 없습니다. 고치려면 지우고 다시 넣으세요.", "Notes in tables cannot be edited later. To change one, delete it and add it again.")) }))) return;
+  editor.change(label, () => { editor.doc.insertNote(at, end, text.value.trim()); editor.select({ ...at, o: at.o + 1 }); });
 }
 
 export async function insertCompose(editor: Editor, kind: "overlap" | "ruby") {

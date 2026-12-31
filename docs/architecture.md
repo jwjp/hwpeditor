@@ -6,7 +6,7 @@
 |---|---|
 | `src/engine/` | 엔진 시작(`engine.ts`), 엔진 API를 본문·셀·글상자·머리말·각주에서 똑같이 쓰게 하는 `Doc`(`doc.ts`), 차례(`contents.ts`) |
 | `src/editor/` | 선택, 입력, 실행 취소(`editor.ts`), 쪽 그리기와 마우스·IME(`view.ts`), 대체 글꼴(`fonts.ts`) |
-| `src/io/` | 열기·저장(`files.ts`), 저장할 파일 쓰기(`write.ts`), HWPX 다듬기(`hwpx.ts`), 파일 안의 미리보기 갱신(`preview.ts`), 개인정보 찾기(`privacy.ts`), 비교(`diff.ts`), 인쇄(`print.ts`), 여러 벌 만들기(`merge.ts`), 최근 문서와 임시 저장(`store.ts`), 서식(`templates.ts`) |
+| `src/io/` | 열기·저장(`files.ts`), 저장할 파일 쓰기(`write.ts`), HWPX 다듬기(`hwpx.ts`), 파일 안의 미리보기 갱신(`preview.ts`), 개인정보 찾기(`privacy.ts`), 비교(`diff.ts`), 공문서 점검(`official.ts`), 차트(`chart.ts`), 인쇄(`print.ts`), 여러 벌 만들기(`merge.ts`), 최근 문서와 임시 저장(`store.ts`), 서식(`templates.ts`) |
 | `src/convert/` | 엔진이 쓴 HWPX를 다른 형식에 맞는 모델로 읽기(`model.ts`), DOCX와 마크다운 쓰기, 수식을 LaTeX로 바꾸기. 반대로 DOCX·마크다운·HTML·텍스트를 같은 모델로 읽고(`from-*.ts`) 문서에 쓰기(`build.ts`) |
 | `src/spell/` | 맞춤법 검사. Hunspell은 워커에서 돌고, 자주 틀리는 말과 합성어 규칙은 `rules.ts`에 있습니다 |
 | `src/ui/` | 명령 목록(`commands.ts`), 문서 전체를 다루는 도구(`tools.ts`), 도구 모음, 왼쪽 창, 속성 창, 대화상자, 첫 화면 |
@@ -41,7 +41,9 @@
 - 표를 넣으면 뒤에 빈 문단이 생깁니다. 내용이 이어지면 지웁니다.
 - 묶어서 넣은 표는 줄 높이가 옛 값으로 남아, 끝난 뒤 `Doc.layOut`으로 다시 배치합니다.
 - 워드의 제목 번호는 글로 옮기고 개요 번호는 비웁니다. 번호가 빈 개요는 엔진의 개요 목록에서 빠지므로 `Doc.outline`을 씁니다. 제목이 있는 문서에 붙여 넣을 때는 그 문서의 개요 번호를 따르고, 글에 번호가 있으면 개요로 만들지 않습니다.
-- 수식은 셀 안에 넣는 엔진 기능이 없어 스크립트가 글로 들어갑니다. 셀 안의 각주는 괄호로 넣습니다.
+- 수식과 각주의 글은 셀에 바로 쓸 수 없습니다. `Doc.insertEquation`과 `Doc.insertNote`가 본문 끝에 만든 뒤 `copyControl`로 옮기고 지웁니다. 수식은 자리보다 조금 아래에 그려져 셀에서 잘리므로 아래 여백도 늘립니다.
+- 머리말에는 그림을 넣는 기능이 없습니다. 본문 끝에 넣고, 저장한 HWPX에서 XML을 옮긴 뒤 다시 엽니다(`moveBanners`).
+- 쓰는 일은 제너레이터라서 `buildInSteps`가 중간에 쉬며 진행률을 알리고 멈출 수 있습니다. 열려 있는 문서에 붙여 넣을 때는 쉬지 않습니다.
 - `importParagraphBlock`은 구역의 첫 문단을 받지 않습니다. 가져올 문서의 첫 문단 앞을 나눈 뒤 두 번째부터 옮깁니다.
 - 표의 캡션은 셀 번호 65534, 그림의 캡션은 0으로 고칩니다.
 

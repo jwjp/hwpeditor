@@ -383,6 +383,8 @@ blockquote { margin: 0; padding: 8px 12px; background: var(--sunken); border-rad
 .privacy-list { display: grid; gap: 10px; max-height: 46vh; margin: 12px 0; overflow: auto; }
 .privacy-list fieldset { margin: 0; padding: 4px 12px 8px; border: 1px solid var(--line); border-radius: 8px; }
 .privacy-list legend { padding: 0 5px; font-size: 13px; color: var(--ink-2); }
+.official-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
+.chart-preview { display: block; width: 100%; margin: 12px 0 8px; border: 1px solid var(--line); border-radius: 8px; }
 .privacy-list label { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .dialog.full { width: min(1180px, calc(100vw - 24px)); }
 .diff { max-height: 64vh; margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; overflow: auto; font-size: 14px; line-height: 1.6; }
