@@ -177,8 +177,8 @@ files.progress = (part, text, stop) => {
   stopWork = stop;
   const button = progress.querySelector("button")!, shown = !button.hidden;
   button.hidden = !stop;
-  // Keys must not reach the document behind it.
-  if (starts) app.inert = true;
+  // Keys must not reach the document behind it. Safari leaves the focus where it was, so it is taken away as well.
+  if (starts) { app.inert = true; if (app.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); }
   if (ends) { app.inert = false; if (!app.classList.contains("at-home") && !document.querySelector("dialog[open]")) view.focus(); }
   if (part === null) return;
   if (stop && !shown) button.focus();
