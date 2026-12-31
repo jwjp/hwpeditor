@@ -3,7 +3,7 @@ import { Editor } from "./editor/editor.ts";
 import { PageView } from "./editor/view.ts";
 import { startEngine } from "./engine/engine.ts";
 import { L } from "./i18n.ts";
-import { offerMarkdown } from "./ui/tools.ts";
+import { offerMarkdown, placeContent } from "./ui/tools.ts";
 import { droppedFile, installUpdate, isDesktop, onClose, prepareUpdate, showState, startDesktop, startupFile } from "./io/desktop.ts";
 import { Files, baseName } from "./io/files.ts";
 import { dropDraft } from "./io/store.ts";
@@ -158,7 +158,9 @@ view.onOpenObject = (object) => { if (object.type === "equation") void dialogs.e
 view.onKey = commands.onKey;
 let told = 0;
 editor.onReadOnly = () => { if (Date.now() - told > 4000) { told = Date.now(); toast(L("배포용 문서라서 고칠 수 없습니다", "This document is locked, so it cannot be changed")); } };
-editor.onMarkdown = (text, isLast) => offerMarkdown(editor, text, isLast);
+editor.onMarkdown = (text, isLast) => offerMarkdown(editor, files, text, isLast);
+editor.onLarge = (model) => void placeContent(editor, files, model, L("붙이기", "Paste"));
+view.onCellNote = (note) => void dialogs.editCellNote(editor, note);
 editor.onError = (error) => {
   console.error(error);
   if (error instanceof WebAssembly.RuntimeError || /unreachable|recursive use/.test(String(error))) {
@@ -170,10 +172,16 @@ editor.onError = (error) => {
 // Documents
 
 files.progress = (part, text, stop) => {
+  const starts = part !== null && progress.hidden, ends = part === null && !progress.hidden;
   progress.hidden = part === null;
   stopWork = stop;
-  progress.querySelector("button")!.hidden = !stop;
+  const button = progress.querySelector("button")!, shown = !button.hidden;
+  button.hidden = !stop;
+  // Keys must not reach the document behind it.
+  if (starts) app.inert = true;
+  if (ends) { app.inert = false; if (!app.classList.contains("at-home") && !document.querySelector("dialog[open]")) view.focus(); }
   if (part === null) return;
+  if (stop && !shown) button.focus();
   progress.querySelector("p")!.textContent = text ?? L("편집 엔진을 준비하는 중 (처음 한 번)", "Getting the editor ready (first time only)");
   progress.querySelector("i")!.style.width = `${part * 100}%`;
 };

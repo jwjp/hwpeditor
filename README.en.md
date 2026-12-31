@@ -8,9 +8,9 @@ HWP and HWPX are the formats of Hangul, the word processor used across Korean sc
 
 ## What it does
 
-- **Files**: opens HWP, HWPX and HML, saves HWP and HWPX, with or without a password. It can also turn Word (DOCX), PDF, Markdown and text files into Hangul documents.
+- **Files**: opens HWP, HWPX and HML, saves HWP and HWPX, with or without a password. It can also turn Word (DOCX), Excel (XLSX), CSV, PDF, Markdown and text files into Hangul documents.
 - **Text and paragraphs**: fonts, sizes, character width and spacing, emphasis marks, line spacing, margins, borders, lists, styles, copying formats
-- **Tables**: adding rows and columns, merging and splitting cells, turning text into a table, swapping rows and columns, making charts, resizing by dragging, borders and fills, formulas
+- **Tables**: adding rows and columns, merging and splitting cells, turning text into a table, swapping rows and columns, bringing in Excel and CSV files, making charts, resizing by dragging, borders and fills, formulas
 - **Inserts**: pictures, shapes, text boxes, equations, links, footnotes and endnotes, headers and footers, comments, bookmarks, symbols, ruby text
 - **Pasting**: web pages and answers of ChatGPT or Claude keep their headings, lists, tables and formulas, and Markdown becomes formatting.
 - **Long documents**: a table of contents from the headings, captions for tables and pictures, inserting other documents
@@ -40,8 +40,10 @@ Download the `-setup.exe` file from the [latest release](https://github.com/jwjp
 - Shapes without text are left out of Word files, and the layout can differ.
 - From Word files, shapes without text are left out, and text in shapes becomes a framed table. Word files with a password and the old DOC format cannot be opened.
 - Pictures on the web are not downloaded when text is pasted.
+- From spreadsheets, the values are added as text. Formulas, charts, pictures and conditional formats are not, and up to 5,000 cells fit at once. XLS, XLSB and files with a password cannot be opened.
 - Word files with more than ten thousand table cells take about a minute to convert. This can be cancelled.
-- Charts are pictures, so they have to be made again after the table changes. Notes in tables cannot be edited later.
+- Charts are pictures. After changing the table, select the chart and choose “Draw chart again”.
+- Editing a note in a table removes the formatting of single words in it.
 - Change tracking, macros and working together on one document are not supported.
 - On the web, the editing engine, about 30 MB, is downloaded once.
 

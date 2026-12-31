@@ -1,5 +1,5 @@
-import { comparePlace, sameCtx } from "../engine/doc.ts";
-import type { Cell, CaretRect, ObjectRef, PageInfo, Pos, Rect, TableRef } from "../engine/types.ts";
+import { comparePlace, sameCtx, type Doc } from "../engine/doc.ts";
+import type { Cell, CaretRect, ObjectRef, PageInfo, Pos, Rect, Step, TableRef } from "../engine/types.ts";
 import { L } from "../i18n.ts";
 import { HU_PER_PX, clamp, h } from "../util.ts";
 import type { Editor } from "./editor.ts";
@@ -28,6 +28,8 @@ export class PageView {
   onContext: (event: MouseEvent) => void = () => {};
   onImage: (files: File[], at: Pos | null) => void = () => {};
   onOpenObject: (object: ObjectRef) => void = () => {};
+  /** A footnote that belongs to a table was clicked. */
+  onCellNote: (note: NonNullable<ReturnType<Doc["cellNote"]>>) => void = () => {};
   /** Extra keys, such as menu shortcuts. Returns true if the key was used. */
   onKey: (event: KeyboardEvent) => boolean = () => false;
   page = 0;
@@ -326,6 +328,13 @@ export class PageView {
     return { page: index, x: clamp((event.clientX - box.left) / this.zoom, 0, page.info.width), y: clamp((event.clientY - box.top) / this.zoom, 0, page.info.height) };
   }
 
+  private cellNoteAt({ page, x, y }: Point) {
+    const { doc } = this.editor;
+    const hit = JSON.parse(doc.raw.hitTestInFootnote(page, x, y)) as { hit: boolean; footnoteIndex: number };
+    if (!hit.hit) return null;
+    const from = JSON.parse(doc.raw.getPageFootnoteInfo(page, hit.footnoteIndex)) as { sectionIdx: number; paraIdx: number; sourceType: string; notePath?: Step[]; noteControlIdx: number };
+    return from.sourceType === "body" || !from.notePath?.length ? null : doc.cellNote(from.sectionIdx, from.paraIdx, from.notePath, from.noteControlIdx);
+  }
   posAt({ page, x, y }: Point): Pos | null {
     const { doc, ctx } = this.editor;
     this.editor.lastPage = page;
@@ -462,6 +471,8 @@ export class PageView {
       const band = JSON.parse(editor.doc.raw.hitTestHeaderFooter(point.page, point.x, point.y)) as { hit: boolean };
       if (!band.hit) editor.select({ ctx: { t: "body", sec: editor.ctx.sec }, p: 0, o: 0 });
     }
+    const note = count === 1 && !event.shiftKey ? this.cellNoteAt(point) : null;
+    if (note) return this.onCellNote(note);
     const pos = this.posAt(point);
     if (!pos) return;
     if ((event.ctrlKey || event.metaKey) && this.openLink(pos)) return;

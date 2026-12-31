@@ -1,4 +1,4 @@
-import { insertModel } from "../convert/build.ts";
+import { insertModel, insertSteps, inSteps, sizeOf } from "../convert/build.ts";
 import { fromHtml, needsReader } from "../convert/from-html.ts";
 import { looksLikeMarkdown } from "../convert/from-text.ts";
 import type { Model } from "../convert/model.ts";
@@ -106,6 +106,7 @@ export class Editor {
    */
   change<T>(label: string, run: () => T, merge = ""): T | undefined {
     if (this.busy) return run();
+    if (this.working) return undefined;
     if (this.readOnly) return void this.onReadOnly();
     this.settle();
     const now = performance.now();
@@ -133,6 +134,34 @@ export class Editor {
       this.busy--;
       if (joins) this.doc.raw.discardSnapshot(id);
     }
+  }
+
+  /** Whether a change in steps is under way. Until it ends, nothing else may touch the document. */
+  working = false;
+  /** Puts content at the selection with pauses, so that a long one can show its progress and be stopped. Returns what was lost, or null if nothing was added. */
+  async insertInSteps(model: Model, label: string, progress: (part: number) => void, stopped: () => boolean): Promise<number | null> {
+    if (this.working || this.busy) return null;
+    if (this.readOnly) { this.onReadOnly(); return null; }
+    this.settle();
+    const { raw } = this.doc, { selection } = this, id = raw.saveSnapshot();
+    const turn = <R>(step: () => R): R => { this.busy++; try { return step(); } finally { this.busy--; } };
+    const back = () => { raw.restoreSnapshot(id); raw.discardSnapshot(id); this.selection = selection; this.clampSelection(); this.changed(); };
+    this.working = true;
+    try {
+      const at = turn(() => (this.collapsed ? this.caret : this.doc.remove(this.range)));
+      const result = await inSteps(insertSteps(this.doc, at, model), progress, stopped, turn);
+      if (!result) { back(); return null; }
+      this.push(this.undoStack, { id, selection, label });
+      this.mergeKey = "";
+      this.dropRedo();
+      turn(() => this.place(result.end));
+      this.changed();
+      return result.lost;
+    } catch (error) {
+      if (!(error instanceof WebAssembly.RuntimeError)) back();
+      this.onError(error);
+      return null;
+    } finally { this.working = false; }
   }
 
   private push(stack: Snapshot[], entry: Snapshot) {
@@ -184,6 +213,7 @@ export class Editor {
   undo() { this.travel(this.undoStack, this.redoStack); }
   redo() { this.travel(this.redoStack, this.undoStack); }
   private travel(from: Snapshot[], to: Snapshot[]) {
+    if (this.working) return;
     this.settle();
     const entry = from.pop();
     if (!entry) return;
@@ -797,6 +827,8 @@ export class Editor {
       return lost;
     }) ?? 0;
   }
+  /** Takes over content that is large enough to show its progress. */
+  onLarge: ((model: Model) => void) | null = null;
   /** Called after text was pasted that could be shown with its formatting. `isLast` tells whether that is still the last change. */
   onMarkdown = (_text: string, _isLast: () => boolean) => {};
   paste(text: string, html: string, plain = false) {
@@ -808,7 +840,11 @@ export class Editor {
     const table = this.table;
     if (table && (this.block || clip?.kind === "cells") && (rows.length > 1 || rows[0].length > 1 || clip?.kind === "cells")) return this.pasteCells(table, rows);
     const rich = html && !own && this.ctx.t !== "hf" && this.ctx.t !== "note" && needsReader(html);
-    if (rich) return void this.insertContent(fromHtml(html));
+    if (rich) {
+      const model = fromHtml(html);
+      if (this.onLarge && model.sections.some(({ blocks }) => sizeOf(blocks) > 400)) return this.onLarge(model);
+      return void this.insertContent(model);
+    }
     this.change(L("붙이기", "Paste"), () => {
       const at = this.collapsed ? this.caret : this.doc.remove(this.range);
       if (this.ctx.t === "hf" || this.ctx.t === "note") {

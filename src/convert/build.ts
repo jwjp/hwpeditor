@@ -59,10 +59,9 @@ export function pictureOf(bytes: Uint8Array): { extension: string; width: number
 
 const plain = (blocks: Block[]): string => blocks.map((block) => (block.kind === "para" ? block.inlines.map((one) => (one.kind === "text" ? one.text : one.kind === "equation" ? one.script : "")).join("") : block.cells.map((cell) => plain(cell.blocks)).join("\t"))).join("\n");
 
-const sizeOf = (blocks: Block[]): number => blocks.reduce((sum, block) => sum + (block.kind === "para" ? 1 : block.cells.reduce((all, cell) => all + 1 + sizeOf(cell.blocks), 1)), 0);
+export const sizeOf = (blocks: Block[]): number => blocks.reduce((sum, block) => sum + (block.kind === "para" ? 1 : block.cells.reduce((all, cell) => all + 1 + sizeOf(cell.blocks), 1)), 0);
 /** The work of the writer goes in steps, so that a page can show how far it is and stop it. */
 type Steps<T = void> = Generator<void, T>;
-const finish = <T>(steps: Steps<T>): T => { for (;;) { const { done: over, value } = steps.next(); if (over) return value as T; } };
 
 /** Stands in a header for a picture, which the engine cannot put there. */
 const SPOT = (index: number) => `\ue0f0${index}\ue0f1`;
@@ -366,10 +365,6 @@ function hideOutlineNumbers(raw: HwpDocument) {
   const { outlineNumberingId } = JSON.parse(raw.getSectionDef(0)) as { outlineNumberingId?: number };
   if (outlineNumberingId) raw.setNumbering(outlineNumberingId, J({ levels: Array.from({ length: 10 }, () => ({ format: "", numberFormat: 0, start: 1, align: 0, useInstWidth: false, autoIndent: false, widthAdjust: 0, textOffset: 0, charShape: null })) }));
 }
-function inBatch<T>(raw: HwpDocument, run: () => T): T {
-  raw.beginBatch();
-  try { return run(); } finally { raw.endBatch(); }
-}
 
 /** A new document with the content of the model. Each step tells which part of it is done. */
 function* build(model: Model, title: string): Generator<number, { raw: HwpDocument; lost: number }> {
@@ -403,27 +398,42 @@ export function buildDocument(model: Model, title = ""): { raw: HwpDocument; los
   const steps = build(model, title);
   for (;;) { const { done: over, value } = steps.next(); if (over) return value; }
 }
-/** The same with pauses, in which the page can draw and take clicks. Returns null after a stop. */
-export async function buildInSteps(model: Model, title: string, progress: (part: number) => void, stopped: () => boolean): Promise<{ raw: HwpDocument; lost: number } | null> {
-  const steps = build(model, title), { port1, port2 } = new MessageChannel();
+/** Runs steps with pauses, in which the page can draw and take clicks. `turn` stands around each step. Returns null after a stop. */
+export async function inSteps<T>(steps: Generator<number, T>, progress: (part: number) => void, stopped: () => boolean, turn = <R>(step: () => R) => step()): Promise<T | null> {
+  const { port1, port2 } = new MessageChannel();
   // Unlike timers, messages are not held back while the page is in the background.
   const pause = () => new Promise<void>((resolve) => { port1.onmessage = () => resolve(); port2.postMessage(0); });
   try {
     for (let from = performance.now(); ;) {
-      const { done: over, value } = steps.next();
+      const { done: over, value } = turn(() => steps.next());
       if (over) return value;
       if (performance.now() - from < 60) continue;
       progress(value);
       await pause();
-      if (stopped()) { steps.return(null as never); return null; }
+      if (stopped()) { turn(() => steps.return(null as never)); return null; }
       from = performance.now();
     }
   } finally { port1.close(); }
 }
+export const buildInSteps = (model: Model, title: string, progress: (part: number) => void, stopped: () => boolean) => inSteps(build(model, title), progress, stopped);
 
 const NUMBERED = /^\s*(?:제?\s*\d+(?:[.\-]\d+)*[.)장절]?|[가-하][.)]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX]+[.)])\s/;
+/** The width at a place that tables and pictures can take. */
+function roomAt(doc: Doc, ctx: Ctx): number {
+  if (ctx.t === "cell") {
+    const table = doc.tableAt(ctx), cell = table && doc.cells(table).find(({ cellIdx }) => cellIdx === table.cell);
+    return Math.max(1000, (cell?.w ?? 200) * 75 - 1020);
+  }
+  const page = JSON.parse(doc.raw.getPageDef(ctx.sec)) as { width: number; height: number; landscape: boolean; marginLeft: number; marginRight: number };
+  const { columnCount = 1, spacing = 0 } = JSON.parse(doc.raw.getColumnDef(ctx.sec)) as { columnCount?: number; spacing?: number };
+  return Math.max(2000, ((page.landscape ? Math.max(page.width, page.height) : page.width) - page.marginLeft - page.marginRight - spacing * (columnCount - 1)) / Math.max(1, columnCount));
+}
+export const roomInPoints = (doc: Doc, ctx: Ctx) => roomAt(doc, ctx) / 100;
+export type Inserted = { end: Pos; lost: number };
 /** Puts the content at the caret, and returns the place behind it. Runs inside a change of the editor. */
-export function insertModel(doc: Doc, pos: Pos, model: Model): { end: Pos; lost: number } {
+export const insertModel = (doc: Doc, pos: Pos, model: Model): Inserted => { const steps = insertSteps(doc, pos, model); for (;;) { const { done: over, value } = steps.next(); if (over) return value; } };
+/** The same in steps, each of which tells which part is done. */
+export function* insertSteps(doc: Doc, pos: Pos, model: Model): Generator<number, Inserted> {
   const blocks = model.sections.flatMap((section) => section.blocks);
   const { ctx } = pos;
   if (ctx.t !== "body" && ctx.t !== "cell") return { end: doc.insert(pos, plain(blocks).replace(/\s*\n\s*/g, " ")), lost: 0 };
@@ -437,29 +447,26 @@ export function insertModel(doc: Doc, pos: Pos, model: Model): { end: Pos; lost:
     else hideOutlineNumbers(doc.raw);
   }
   const writer = new Writer(doc, model, outline);
-  let room: number;
-  if (ctx.t === "cell") {
-    const table = doc.tableAt(ctx), cell = table && doc.cells(table).find(({ cellIdx }) => cellIdx === table.cell);
-    room = Math.max(1000, (cell?.w ?? 200) * 75 - 1020);
-  } else {
-    const page = JSON.parse(doc.raw.getPageDef(ctx.sec)) as { width: number; height: number; landscape: boolean; marginLeft: number; marginRight: number };
-    const { columnCount = 1, spacing = 0 } = JSON.parse(doc.raw.getColumnDef(ctx.sec)) as { columnCount?: number; spacing?: number };
-    room = Math.max(2000, ((page.landscape ? Math.max(page.width, page.height) : page.width) - page.marginLeft - page.marginRight - spacing * (columnCount - 1)) / Math.max(1, columnCount));
-  }
+  const room = roomAt(doc, ctx), size = Math.max(1, sizeOf(blocks));
   writer.setRoom(room);
-  const end = inBatch(doc.raw, (): Pos => {
+  const place = function* (): Generator<number, Pos> {
     const [only] = blocks;
     // A piece of a line stays in the line.
     if (blocks.length === 1 && only.kind === "para" && !only.outline && !only.head && !only.box) return writer.inlines(pos, only.inlines);
     let { p } = pos;
-    const size = doc.paraLength(ctx, p), empty = size === 0;
+    const length = doc.paraLength(ctx, p), empty = length === 0;
     if (pos.o > 0) { p = doc.split(pos).p; }
-    const after = finish(writer.write(ctx, p, blocks, room, true));
+    const steps = writer.write(ctx, p, blocks, room, true);
+    let after = p;
+    for (;;) { const { done: over, value } = steps.next(); if (over) { after = value as number; break; } yield Math.min(1, writer.written / size); }
     // The paragraph that was left behind goes, unless it holds text or stands behind a table.
     const tail = blocks[blocks.length - 1];
-    if ((empty || pos.o === size) && tail?.kind === "para" && doc.paraLength(ctx, after) === 0) return doc.merge(ctx, after);
+    if ((empty || pos.o === length) && tail?.kind === "para" && doc.paraLength(ctx, after) === 0) return doc.merge(ctx, after);
     return { ctx, p: after, o: 0 };
-  });
+  };
+  doc.raw.beginBatch();
+  let end: Pos;
+  try { end = yield* place(); } finally { doc.raw.endBatch(); }
   // Rows keep the height that they had while they were filled, until the section is laid out anew.
   if (blocks.some(({ kind }) => kind === "table")) doc.layOut(ctx.sec);
   return { end, lost: model.lost + writer.lost };

@@ -15,7 +15,7 @@ export function parseXml(xml: string): Node {
   for (const [, close, , tag, attrs, empty, text] of xml.matchAll(pattern)) {
     const top = stack[stack.length - 1];
     if (text !== undefined) top.children.push(decode(text));
-    else if (close) stack.pop();
+    else if (close) { if (stack.length > 1) stack.pop(); }
     else if (tag) {
       const node: Node = { tag, attrs: {}, children: [] };
       for (const [, name, one, two] of attrs.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) node.attrs[name.replace(/^.*:/, "")] = decode(one ?? two);

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-31)
+
+- 엑셀(XLSX)과 CSV의 표를 가져옵니다. 시트와 범위를 골라 새 문서로 열거나 쓰던 문서에 넣습니다. 합친 셀, 숫자와 날짜 형식, 색, 테두리를 옮기고, 깔끔한 표로 바꿔 넣을 수도 있습니다. Tables from Excel (XLSX) and CSV files. Choose a sheet and a range, and open it as a new document or add it to an open one, with merged cells, number and date formats, colours and lines, or as a plain table.
+- 표를 고친 뒤 차트를 다시 그립니다. 모양과 제목은 그대로이고, 크기와 자리도 유지합니다. 0.4.1에서 만든 차트는 새로 만들어야 합니다. A chart can be drawn again after its table changed, with the same type, title, size and place. Charts made with 0.4.1 have to be made anew.
+- 표 안의 각주와 미주를 고치고 지울 수 있습니다. 쪽 아래의 각주를 누르면 됩니다. Notes in tables can be edited and removed: click the footnote at the end of the page.
+- 다른 문서나 마크다운, 긴 글을 넣을 때도 진행률을 보여 주고 취소할 수 있습니다. Adding another document, Markdown or long pasted text shows its progress and can be cancelled as well.
+- 진행 화면이 떠 있는 동안 누른 키가 문서에 들어가던 문제를 고쳤습니다. Keys pressed while the progress is shown no longer reach the document.
+- 웹에 작업별 안내 페이지를 추가했습니다. The web version has pages about single tasks.
+
 ## 0.4.1 (2026-12-31)
 
 - 표로 차트를 만듭니다. 세로 막대, 가로 막대, 꺾은선, 원 가운데 골라 그림으로 넣습니다. Charts from the numbers of a table: columns, bars, lines or a pie, added as a picture.

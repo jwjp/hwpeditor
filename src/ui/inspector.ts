@@ -4,6 +4,7 @@ import { done } from "../engine/doc.ts";
 import type { CharProps, Line, ObjectRef, ParaProps } from "../engine/types.ts";
 import { L } from "../i18n.ts";
 import { colorToHex, h, hexToColor, huToMm, mmToHu } from "../util.ts";
+import { isChart, redrawChart } from "./tools.ts";
 import { check, choice, colorButton, field, home, numberInput, segments } from "./kit.ts";
 
 const J = JSON.stringify;
@@ -180,6 +181,7 @@ export class Inspector {
         check(L("글자처럼 취급", "In line with text"), inline, (treatAsChar) => set({ treatAsChar })),
         !inline && field(L("본문과의 배치", "Text wrap"), choice(String(props.textWrap), [["Square", L("어울림", "Square")], ["TopAndBottom", L("자리 차지", "Top and bottom")], ["InFrontOfText", L("글 앞으로", "In front of text")], ["BehindText", L("글 뒤로", "Behind text")]], (textWrap) => set({ textWrap }))),
         !inline && pair(field(L("가로", "Across"), mm("horzOffset", -500)), field(L("세로", "Down"), mm("vertOffset", -500)))),
+      picture && isChart(this.editor) && group(L("차트", "Chart"), h("button", { type: "button", class: "button", onclick: () => void redrawChart(this.editor) }, L("차트 다시 그리기", "Draw chart again"))),
       picture && group(L("그림", "Picture"),
         pair(field(L("밝기", "Brightness"), numberInput(Number(props.brightness ?? 0), { min: -100, max: 100, step: 5, unit: "%", onchange: (brightness) => set({ brightness }) })), field(L("대비", "Contrast"), numberInput(Number(props.contrast ?? 0), { min: -100, max: 100, step: 5, unit: "%", onchange: (contrast) => set({ contrast }) }))),
         field(L("효과", "Effect"), choice(String(props.effect), [["RealPic", L("원래 그림", "Original")], ["GrayScale", L("회색조", "Grayscale")], ["BlackWhite", L("흑백", "Black and white")]], (effect) => set({ effect }))),

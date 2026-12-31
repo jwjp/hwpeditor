@@ -298,6 +298,45 @@ export class Doc {
     this.throughBody({ ctx, p, o }, (sec, para) => make(sec, para, this.raw.getParagraphLength(sec, para)), (sec, para, ctl) => this.raw.deleteFootnote(sec, para, ctl));
     return 0;
   }
+  /** A note of a cell: its paragraph, its control there, and its text. The engine has no caret for these. */
+  cellNote(sec: number, para: number, path: Step[], ctl: number): { at: Pos; end: boolean; text: string } | null {
+    try {
+      const { texts } = parse<{ texts: string[] }>(this.raw.getFootnoteInfoByPath(sec, para, J(path), ctl));
+      const ctx: Ctx = { t: "cell", sec, para, path }, p = path[path.length - 1].cellParaIndex;
+      const o = this.chars(ctx, p).flatMap((char, index) => (char === OBJECT ? [index] : []))[ctl];
+      if (o === undefined) return null;
+      const place = J(path), page = this.caretRect({ ctx, p, o })?.pageIndex ?? 0;
+      // Only footnotes are listed with their pages.
+      let end = true;
+      for (let near = Math.max(0, page - 1); end && near <= Math.min(this.pageCount - 1, page + 1); near++) for (let index = 0; end; index++) {
+        try {
+          const from = parse<{ sectionIdx: number; paraIdx: number; notePath?: Step[]; noteControlIdx: number }>(this.raw.getPageFootnoteInfo(near, index));
+          if (from.sectionIdx === sec && from.paraIdx === para && from.noteControlIdx === ctl && J(from.notePath ?? []) === place) end = false;
+        } catch { break; }
+      }
+      return { at: { ctx, p, o }, end, text: texts.map((line, index) => (index ? line : line.trimStart())).join("\n") };
+    } catch { return null; }
+  }
+  /** The note of a cell beside the caret. */
+  cellNoteAt({ ctx, p, o }: Pos) {
+    if (ctx.t !== "cell") return null;
+    const chars = this.chars(ctx, p);
+    for (const index of [o - 1, o]) {
+      if (chars[index] !== OBJECT) continue;
+      const found = this.cellNote(ctx.sec, ctx.para, JSON.parse(pathOf(ctx.path, p)) as Step[], chars.slice(0, index).filter((char) => char === OBJECT).length);
+      if (found) return found;
+    }
+    return null;
+  }
+  /** Puts a new note in the place of an old one, or only removes it. */
+  replaceCellNote({ at, end }: { at: Pos; end: boolean }, text: string | null) {
+    const { ctx, p, o } = at as Pos & { ctx: Ctx & { t: "cell" } }, path = pathOf(ctx.path, p);
+    const count = () => { let notes = 0; const all = this.chars(ctx, p).filter((char) => char === OBJECT).length; for (let ctl = 0; ctl < all; ctl++) try { parse(this.raw.getFootnoteInfoByPath(ctx.sec, ctx.para, path, ctl)); notes++; } catch { /* Another object. */ } return notes; };
+    const before = count();
+    this.remove({ ctx, a: { p, o }, b: { p, o: o + 1 } });
+    if (count() !== before - 1) throw new Error("The note was not found at its place");
+    if (text !== null) this.insertNote(at, end, text);
+  }
   private throughBody({ ctx, p, o }: Pos, make: (sec: number, para: number, at: number) => number, drop: (sec: number, para: number, ctl: number) => string) {
     if (ctx.t !== "cell") throw new Error("Only the body and cells take this");
     const { raw } = this, para = raw.getParagraphCount(ctx.sec) - 1;

@@ -289,8 +289,20 @@ export async function insertNote(editor: Editor, end: boolean) {
   }
   // The caret cannot go into notes of cells, so their text is asked for here.
   const text = h("textarea", { rows: 4, required: true });
-  if (!(await dialog({ title: label, ok: L("넣기", "Insert"), body: field(L("내용", "Text"), text, L("표 안의 각주와 미주는 넣은 뒤에 글을 고칠 수 없습니다. 고치려면 지우고 다시 넣으세요.", "Notes in tables cannot be edited later. To change one, delete it and add it again.")) }))) return;
+  if (!(await dialog({ title: label, ok: L("넣기", "Insert"), body: field(L("내용", "Text"), text, L("나중에 고치려면 쪽 아래의 각주를 누르거나, 번호 옆에 커서를 두고 ‘넣기 > 표 안의 각주 고치기’를 고르세요.", "To change it later, click the footnote at the end of the page, or choose “Insert > Edit note in table” with the caret beside its number.")) }))) return;
   editor.change(label, () => { editor.doc.insertNote(at, end, text.value.trim()); editor.select({ ...at, o: at.o + 1 }); });
+}
+
+/** Edits a note in a table, where the caret cannot go. */
+export async function editCellNote(editor: Editor, note: { at: Pos; end: boolean; text: string }) {
+  if (editor.readOnly) return;
+  const { doc, version } = editor, label = note.end ? L("미주 고치기", "Edit endnote") : L("각주 고치기", "Edit footnote");
+  const text = h("textarea", { rows: 4, required: true }, note.text);
+  let drop = false;
+  const remove = h("button", { type: "button", class: "text danger", onclick: () => { drop = true; remove.closest("dialog")!.close("ok"); } }, L("이 각주 지우기", "Delete this note"));
+  const ok = await dialog({ title: label, ok: L("고치기", "Save"), body: h("div", {}, field(L("내용", "Text"), text, L("글 가운데 일부만 굵게 한 것 같은 서식은 없어집니다.", "Formatting of single words is lost.")), remove) });
+  if ((!ok && !drop) || editor.doc !== doc || editor.version !== version || (!drop && text.value.trim() === note.text)) return;
+  editor.change(drop ? L("각주 지우기", "Delete note") : label, () => { doc.replaceCellNote(note, drop ? null : text.value.trim()); editor.select({ ...note.at, o: note.at.o + (drop ? 0 : 1) }); });
 }
 
 export async function insertCompose(editor: Editor, kind: "overlap" | "ruby") {

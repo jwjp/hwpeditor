@@ -78,7 +78,8 @@ export function makeCommands(shell: Shell) {
 
   add("insert-table", L("표", "Table"), () => dialogs.insertTable(editor, 3, 3), { icon: "table" });
   add("insert-document", L("다른 문서", "Another document"), () => tools.insertDocument(editor, files), { icon: "file", off: locked });
-  add("insert-markdown", L("마크다운", "Markdown"), () => void tools.insertMarkdown(editor), { icon: "memo", off: locked });
+  add("insert-markdown", L("마크다운", "Markdown"), () => void tools.insertMarkdown(editor, files), { icon: "memo", off: locked });
+  add("insert-sheet", L("엑셀, CSV 표", "Excel or CSV table"), () => tools.insertSheet(editor, files), { icon: "table", off: locked });
   add("contents", L("차례", "Table of contents"), () => void dialogs.insertContents(editor), { icon: "outline", off: locked });
   add("caption", L("캡션", "Caption"), () => void dialogs.editCaption(editor), { icon: "textbox", off: () => locked() || (!editor.table && editor.object?.type !== "image") });
   add("insert-image", L("그림", "Picture"), () => dialogs.pickImages(editor), { icon: "image" });
@@ -88,6 +89,7 @@ export function makeCommands(shell: Shell) {
   add("link", L("링크", "Link"), () => void dialogs.editLink(editor), { icon: "link", keys: "Mod+K" });
   add("equation", L("수식", "Equation"), () => void dialogs.editEquation(editor, null), { icon: "equation" });
   add("footnote", L("각주", "Footnote"), () => void dialogs.insertNote(editor, false), { icon: "footnote" });
+  add("edit-note", L("표 안의 각주 고치기", "Edit note in table"), () => { const note = editor.doc.cellNoteAt(editor.caret); if (note) void dialogs.editCellNote(editor, note); }, { icon: "footnote", off: () => locked() || !editor.doc.cellNoteAt(editor.caret) });
   add("endnote", L("미주", "Endnote"), () => void dialogs.insertNote(editor, true), { icon: "footnote" });
   add("memo", L("메모", "Note"), () => void dialogs.insertMemo(editor).then((added) => { if (added) shell.panel("memos"); }), { icon: "memo", keys: "Mod+Alt+M" });
   add("bookmark", L("책갈피", "Bookmark"), () => void dialogs.insertBookmark(editor), { icon: "bookmark" });
@@ -166,6 +168,7 @@ export function makeCommands(shell: Shell) {
     });
   }, { off: noTable });
   add("to-table", L("글을 표로 바꾸기", "Turn text into a table"), () => void tools.textToTable(editor), { icon: "table", off: () => locked() || (editor.ctx.t !== "body" && editor.ctx.t !== "cell") });
+  add("redraw-chart", L("차트 다시 그리기", "Draw chart again"), () => void tools.redrawChart(editor), { icon: "chart", off: () => locked() || !tools.isChart(editor) });
   add("chart", L("표로 차트 만들기", "Make a chart from the table"), () => void tools.tableChart(editor), { icon: "chart", off: noTable });
   add("formula", L("계산식", "Formula"), () => void dialogs.tableFormula(editor), { icon: "formula", off: noTable });
 
@@ -208,17 +211,17 @@ export function makeCommands(shell: Shell) {
     [L("파일", "File"), ["new", "open", "-", "save", "save-hwpx", "save-hwp", "export-docx", "export-md", "export-png", "-", "print", "-", "info", "password"]],
     [L("편집", "Edit"), ["undo", "redo", "-", "cut", "copy", "paste", "paste-text", "select-all", "-", "find", "-", "paint", "clear-format"]],
     [L("보기", "View"), ["pages", "outline", "form", "memos", "inspector", "-", "zoom-in", "zoom-out", "zoom-100", "fit-width", "fit-page", "-", "marks", "codes", "-", "theme", "dark-paper"]],
-    [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "memo", "bookmark", "field", "-", "contents", "caption", "insert-document", "insert-markdown", "-", "overlap", "ruby", "date"]],
+    [L("넣기", "Insert"), ["insert-table", "insert-image", "insert-textbox", "insert-rectangle", "insert-roundrect", "insert-ellipse", "insert-line", "insert-arrow", "-", "link", "equation", "footnote", "endnote", "edit-note", "memo", "bookmark", "field", "-", "contents", "caption", "insert-document", "insert-sheet", "insert-markdown", "-", "overlap", "ruby", "date"]],
     [L("서식", "Format"), ["bold", "italic", "underline", "strike", "sup", "sub", "-", "bigger", "smaller", "-", "justify", "left", "center", "right", "distribute", "-", "bullets", "numbers", "indent", "outdent"]],
     [L("쪽", "Page"), ["page-setup", "-", "header", "footer", "-", "page-break", "column-break", "section-break"]],
-    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "caption", "transpose", "to-table", "formula", "chart"]],
+    [L("표", "Table"), ["insert-table", "-", "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "table-delete", "-", "merge", "split", "same-width", "same-height", "-", "caption", "transpose", "to-table", "formula", "chart", "redraw-chart"]],
     [L("도구", "Tools"), ["spell", "official", "privacy", "compare"]],
     [L("도움말", "Help"), ["palette", "shortcuts", "-", "about"]],
   ];
   const context = (): MenuEntry[] => {
     const ids = ["cut", "copy", "paste", "-"];
-    if (editor.object && editor.object.type !== "table") ids.push(...(editor.object.type === "image" ? ["caption", "-"] : []), "to-front", "to-back", "-", "delete-object");
-    else if (editor.table) ids.push("row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "caption", "formula", "chart", "-", "table-delete");
+    if (editor.object && editor.object.type !== "table") ids.push(...(editor.object.type === "image" ? [...(tools.isChart(editor) ? ["redraw-chart"] : []), "caption", "-"] : []), "to-front", "to-back", "-", "delete-object");
+    else if (editor.table) ids.push(...(state(get("edit-note").off) ? [] : ["edit-note", "-"]), "row-above", "row-below", "col-left", "col-right", "-", "row-delete", "col-delete", "-", "merge", "split", "caption", "formula", "chart", "-", "table-delete");
     else ids.push("link", "memo", "bookmark", "-", "select-all");
     return ids.map(entry);
   };

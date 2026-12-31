@@ -1,12 +1,13 @@
 import type { Editor } from "../editor/editor.ts";
-import { done } from "../engine/doc.ts";
+import { done, type Doc } from "../engine/doc.ts";
+import type { TableRef } from "../engine/types.ts";
 import { asideOf, GRID, linesOf, makePara, makeSection, makeText, readModel, type Model } from "../convert/model.ts";
-import { L } from "../i18n.ts";
-import { insertModel } from "../convert/build.ts";
-import { chartData, describe, drawChart, misfit, type Form } from "../io/chart.ts";
+import { L, lang } from "../i18n.ts";
+import { insertModel, roomInPoints } from "../convert/build.ts";
+import { caption, chartData, drawChart, likeness, misfit, readCaption, type ChartData, type Form, type Recipe } from "../io/chart.ts";
 import { checkOfficial, type Finding, type Rule } from "../io/official.ts";
 import { compareLines, type Part, type Row } from "../io/diff.ts";
-import { ACCEPT, baseName, readMarkdown, type Files } from "../io/files.ts";
+import { ACCEPT, SHEETS, baseName, readMarkdown, type Files } from "../io/files.ts";
 import { parseRows, safeName } from "../io/merge.ts";
 import { cover, findPersonal, type Kind } from "../io/privacy.ts";
 import { download, h } from "../util.ts";
@@ -86,8 +87,20 @@ export async function exportImages(editor: Editor, files: Files, page: number) {
 
 const report = (lost: number) => { if (lost) toast(L(`옮기지 못한 그림이나 개체가 ${lost}개 있습니다.`, `${lost} picture(s) or object(s) could not be converted.`), { time: 8000 }); };
 
+/** Adds content with its progress on screen, which a long document needs. */
+export async function placeContent(editor: Editor, files: Files, model: Model, label: string) {
+  let stopped = false;
+  try {
+    const lost = await editor.insertInSteps(model, label, (part) => files.progress(part, L(`넣는 중 ${Math.floor(part * 100)}%`, `Adding, ${Math.floor(part * 100)}%`), () => { stopped = true; }), () => stopped);
+    if (lost) report(lost);
+  } finally { files.progress(null); }
+}
 export function insertDocument(editor: Editor, files: Files) {
   const input = h("input", { type: "file", accept: ACCEPT, "aria-label": L("끼워 넣을 문서", "Document to insert"), onchange: () => { if (input.files?.[0]) void insertFile(editor, files, input.files[0]); } });
+  input.click();
+}
+export function insertSheet(editor: Editor, files: Files) {
+  const input = h("input", { type: "file", accept: SHEETS, "aria-label": L("가져올 엑셀 파일", "Spreadsheet to bring in"), onchange: () => { if (input.files?.[0]) void insertFile(editor, files, input.files[0]); } });
   input.click();
 }
 export async function insertFile(editor: Editor, files: Files, file: File) {
@@ -95,12 +108,12 @@ export async function insertFile(editor: Editor, files: Files, file: File) {
   try {
     files.progress(1, L("문서를 끼워 넣는 중", "Inserting the document"));
     await new Promise((resolve) => setTimeout(resolve, 30));
-    const part = await files.readPart(file);
+    const part = await files.readPart(file, roomInPoints(doc, editor.ctx));
     if (!part || editor.doc !== doc) return part?.raw?.free();
     const { raw } = part;
     try {
       const label = L("문서 끼워 넣기", "Insert a document"), { ctx } = editor.caret;
-      if (!raw || ctx.t !== "body") return report(editor.insertContent(part.model ?? readModel(raw!.exportHwpx()), label));
+      if (!raw || ctx.t !== "body") return await placeContent(editor, files, part.model ?? readModel(raw!.exportHwpx()), label);
       editor.change(label, () => {
         const at = editor.collapsed ? editor.caret : doc.remove(editor.range);
         // The first paragraph of a section holds its settings and cannot be taken over, so an empty one takes its place.
@@ -125,24 +138,24 @@ export async function insertFile(editor: Editor, files: Files, file: File) {
 }
 
 /** Text with Markdown signs, such as the answer of an assistant, as formatted content. */
-export async function insertMarkdown(editor: Editor) {
+export async function insertMarkdown(editor: Editor, files: Files) {
   const input = h("textarea", { rows: 14, required: true, spellcheck: false, placeholder: L("# 제목\n\n- 목록\n- **굵게**, [링크](https://…)\n\n| 표 | 값 |\n|---|---|\n| 가 | 1 |\n\n$\\frac{a}{b}$", "# Title\n\n- List\n- **Bold**, [link](https://…)\n\n| Table | Value |\n|---|---|\n| a | 1 |\n\n$\\frac{a}{b}$") });
   const text = await dialog({ title: L("마크다운 넣기", "Insert Markdown"), wide: true, ok: L("넣기", "Insert"), read: () => input.value, body: h("div", {}, field(L("마크다운", "Markdown"), input, L("제목, 목록, 표, 링크, 수식, 각주를 한글 문서의 서식으로 바꿔 넣습니다. ChatGPT나 Claude의 답변도 그대로 붙여 넣으면 됩니다.", "Headings, lists, tables, links, formulas and footnotes become those of the document. Answers of ChatGPT or Claude work as they are."))) });
-  if (text?.trim()) await placeMarkdown(editor, text);
+  if (text?.trim()) await placeMarkdown(editor, files, text);
 }
-async function placeMarkdown(editor: Editor, text: string) {
+async function placeMarkdown(editor: Editor, files: Files, text: string) {
   const { doc } = editor;
   try {
     const model = await readMarkdown(text);
-    if (editor.doc === doc) report(editor.insertContent(model, L("마크다운 넣기", "Insert Markdown")));
+    if (editor.doc === doc) await placeContent(editor, files, model, L("마크다운 넣기", "Insert Markdown"));
   } catch (error) { editor.onError(error); }
 }
 /** Offers formatting for text that was pasted with its signs. */
-export function offerMarkdown(editor: Editor, text: string, isLast: () => boolean) {
+export function offerMarkdown(editor: Editor, files: Files, text: string, isLast: () => boolean) {
   toast(L("마크다운으로 쓴 글 같습니다.", "This looks like Markdown."), { time: 12_000, action: [L("서식으로 바꾸기", "Format it"), () => {
     if (!isLast()) return toast(L("그 뒤에 문서를 고쳐서 바꿀 수 없습니다. ‘넣기 > 마크다운’에 붙여 넣어 주세요.", "The document has changed since. Use Insert > Markdown instead."), { time: 7000 });
     editor.undo();
-    void placeMarkdown(editor, text);
+    void placeMarkdown(editor, files, text);
   }] });
 }
 
@@ -170,50 +183,90 @@ export async function textToTable(editor: Editor) {
   editor.insertContent(model, L("글을 표로 바꾸기", "Turn text into a table"));
 }
 
-/** Draws the numbers of a table, or of the cells that are selected, and puts the picture below the table. */
-export async function tableChart(editor: Editor) {
-  const { table, block, doc } = editor;
-  if (!table) return;
-  const cells = doc.cells(table), seen = new Set<number>();
-  const inside = cells.filter(({ cellIdx, row, col }) => !seen.has(cellIdx) && !!seen.add(cellIdx) && (!block || (row >= block.r0 && row <= block.r1 && col >= block.c0 && col <= block.c1)));
+/** The text of a table, or of a part of it. */
+function rowsOf(doc: Doc, table: TableRef, part: Recipe["part"]): string[][] {
+  const seen = new Set<number>(), inside = doc.cells(table).filter(({ cellIdx, row, col }) => !seen.has(cellIdx) && !!seen.add(cellIdx) && (!part || (row >= part.r0 && row <= part.r1 && col >= part.c0 && col <= part.c1)));
+  if (!inside.length) return [];
   const top = Math.min(...inside.map(({ row }) => row)), left = Math.min(...inside.map(({ col }) => col));
   const rows = Array.from({ length: Math.max(...inside.map(({ row }) => row)) - top + 1 }, () => Array<string>(Math.max(...inside.map(({ col }) => col)) - left + 1).fill(""));
   for (const { cellIdx, row, col } of inside) {
     const ctx = doc.cellCtx(table, cellIdx), last = doc.paraCount(ctx) - 1;
     rows[row - top][col - left] = doc.textOf({ ctx, a: { p: 0, o: 0 }, b: { p: last, o: doc.paraLength(ctx, last) } });
   }
-  let turned = false, totals = false, form: Form = "column";
-  if (!chartData(rows) && !chartData(rows, true)) return toast(L("표에 숫자가 없어서 차트를 만들 수 없습니다", "This table has no numbers to draw"));
-  if (!chartData(rows)) turned = true;
-  const width = 420, height = 240, canvas = h("canvas", { width: width * 3, height: height * 3, class: "chart-preview", role: "img" });
+  return rows;
+}
+/** Shows a chart and lets its look be chosen. Returns the picture and its description. */
+async function drawnChart(rows: string[][], start: Recipe, width: number, height: number, again: boolean): Promise<{ bytes: Uint8Array; alt: string } | null> {
+  let { form, turned, totals } = start;
+  if (!chartData(rows, false, true) && !chartData(rows, true, true)) { toast(L("표에 숫자가 없어서 차트를 만들 수 없습니다", "This table has no numbers to draw")); return null; }
+  if (!chartData(rows, turned, totals) && chartData(rows, !turned, totals)) turned = !turned;
+  const canvas = h("canvas", { width: width * 3, height: height * 3, class: "chart-preview", role: "img" });
   const context = canvas.getContext("2d")!, note = h("p", { class: "hint", role: "status" });
   const read = () => chartData(rows, turned, totals);
+  const words = (data: ChartData) => caption(data, { form, title: title.value.trim(), turned, totals, part: start.part }, lang === "ko");
   const draw = () => {
     const data = read(), wrong = data ? misfit(data, form) : null;
     context.setTransform(3, 0, 0, 3, 0, 0);
     context.clearRect(0, 0, width, height);
     canvas.hidden = !data || !!wrong;
-    if (data && !wrong) { drawChart(context, data, form, title.value.trim(), width, height, getComputedStyle(document.body).fontFamily); canvas.setAttribute("aria-label", describe(data, title.value.trim())); }
+    if (data && !wrong) { drawChart(context, data, form, title.value.trim(), width, height, getComputedStyle(document.body).fontFamily); canvas.setAttribute("aria-label", words(data)); }
     note.textContent = !data ? L("이 방향으로는 숫자를 찾지 못했습니다.", "No numbers were found in this direction.") : wrong === "many" ? L("계열이 8개보다 많습니다. 필요한 칸만 골라서 다시 해 보세요.", "There are more than 8 series. Select only the cells you need.")
-      : wrong === "parts" ? L("원 차트는 한 계열을 8조각까지 그립니다. 필요한 칸만 골라서 다시 해 보세요.", "A pie shows one series with up to 8 parts. Select only the cells you need.") : wrong === "negative" ? L("원 차트에는 0보다 큰 수만 쓸 수 있습니다.", "A pie needs numbers above zero.") : L("그림으로 들어갑니다. 표를 고치면 차트를 다시 만드세요.", "It is added as a picture. After changing the table, make the chart again.");
+      : wrong === "parts" ? L("원 차트는 한 계열을 8조각까지 그립니다. 필요한 칸만 골라서 다시 해 보세요.", "A pie shows one series with up to 8 parts. Select only the cells you need.") : wrong === "negative" ? L("원 차트에는 0보다 큰 수만 쓸 수 있습니다.", "A pie needs numbers above zero.") : L("그림으로 들어갑니다. 표를 고친 뒤에는 차트를 고르고 ‘차트 다시 그리기’를 누르세요.", "It is added as a picture. After changing the table, select the chart and choose “Draw chart again”.");
   };
-  const title = textInput("", { placeholder: L("제목 (없어도 됩니다)", "Title (optional)"), oninput: draw });
+  const title = textInput(start.title, { placeholder: L("제목 (없어도 됩니다)", "Title (optional)"), oninput: draw });
   const forms = segments<Form>(form, [["column", L("세로 막대", "Columns"), L("세로 막대 차트", "Column chart")], ["bar", L("가로 막대", "Bars"), L("가로 막대 차트", "Bar chart")], ["line", L("꺾은선", "Line"), L("꺾은선 차트", "Line chart")], ["pie", L("원", "Pie"), L("원 차트", "Pie chart")]], (value) => { form = value; draw(); });
   draw();
-  const ok = await dialog({ title: L("표로 차트 만들기", "Make a chart from the table"), wide: true, ok: L("넣기", "Insert"), read: () => { const data = read(); return data && !misfit(data, form) ? true : undefined; }, body: h("div", {}, h("div", { class: "field" }, h("span", {}, L("모양", "Type")), forms), field(L("제목", "Title"), title), check(L("줄과 칸을 바꿔서 그리기", "Swap rows and columns"), turned, (on) => { turned = on; draw(); }), check(L("합계도 그리기", "Include totals"), totals, (on) => { totals = on; draw(); }), canvas, note) });
+  const ok = await dialog({ title: again ? L("차트 다시 그리기", "Draw chart again") : L("표로 차트 만들기", "Make a chart from the table"), wide: true, ok: again ? L("바꾸기", "Replace") : L("넣기", "Insert"), read: () => { const data = read(); return data && !misfit(data, form) ? true : undefined; }, body: h("div", {}, h("div", { class: "field" }, h("span", {}, L("모양", "Type")), forms), field(L("제목", "Title"), title), check(L("줄과 칸을 바꿔서 그리기", "Swap rows and columns"), turned, (on) => { turned = on; draw(); }), check(L("합계도 그리기", "Include totals"), totals, (on) => { totals = on; draw(); }), canvas, note) });
   const data = read();
-  if (!ok || !data) return;
+  if (!ok || !data) return null;
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob || editor.doc !== doc) return;
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return blob && { bytes: new Uint8Array(await blob.arrayBuffer()), alt: words(data) };
+}
+
+/** Draws the numbers of a table, or of the cells that are selected, and puts the picture below the table. */
+export async function tableChart(editor: Editor) {
+  const { table, block, doc, version } = editor;
+  if (!table) return;
+  const width = 420, height = 240;
+  const made = await drawnChart(rowsOf(doc, table, block), { form: "column", title: "", turned: false, totals: false, part: block && { r0: block.r0, c0: block.c0, r1: block.r1, c1: block.c1 } }, width, height, false);
+  if (!made || editor.doc !== doc || editor.version !== version) return;
   editor.change(L("차트", "Chart"), () => {
     const ctx = { t: "body", sec: table.sec } as const;
     if (table.para + 1 >= doc.paraCount(ctx)) doc.split({ ctx, p: table.para, o: doc.paraLength(ctx, table.para) });
     const p = table.para + 1;
     doc.split({ ctx, p, o: 0 });
-    insertModel(doc, { ctx, p, o: 0 }, { sections: [makeSection([makePara([{ kind: "image", name: "chart.png", bytes, width, height, alt: describe(data, title.value.trim()) }])])], lists: new Map(), memos: [], lost: 0 });
+    insertModel(doc, { ctx, p, o: 0 }, { sections: [makeSection([makePara([{ kind: "image", name: "chart.png", bytes: made.bytes, width, height, alt: made.alt }])])], lists: new Map(), memos: [], lost: 0 });
     doc.formatPara(ctx, p, { alignment: "center", headType: "None", numberingId: 0 });
     editor.select({ ctx, p, o: doc.paraLength(ctx, p) });
+  });
+}
+
+const captionOf = (editor: Editor) => { const { object } = editor; return object?.type === "image" ? String(editor.doc.objectProps(object).description ?? "") : ""; };
+export const isChart = (editor: Editor) => !!readCaption(captionOf(editor));
+/** Draws a chart anew from its table, which is the one near it that shares the most names. */
+export async function redrawChart(editor: Editor) {
+  const { object, doc, version } = editor, text = captionOf(editor), recipe = readCaption(text);
+  if (!object || !recipe) return;
+  let best: { rows: string[][]; score: number } | null = null;
+  const count = doc.raw.getParagraphCount(object.sec);
+  for (let away = 0; away < 400 && (best?.score ?? 0) < 1; away++) for (const para of away ? [object.para - away, object.para + away] : [object.para]) {
+    if (para < 0 || para >= count) continue;
+    for (let ctl = 0; ctl < 4; ctl++) {
+      const table = doc.tableOf({ sec: object.sec, para, path: [], ctl });
+      try { doc.raw.getTableDimensions(object.sec, para, ctl); } catch { continue; }
+      const rows = rowsOf(doc, table, recipe.part);
+      if (!chartData(rows, false, true) && !chartData(rows, true, true)) continue;
+      const score = likeness(text, rows, recipe);
+      if (!best || score > best.score) best = { rows, score };
+    }
+  }
+  if (!best) return toast(L("가까운 곳에서 이 차트의 표를 찾지 못했습니다", "The table of this chart was not found nearby"));
+  const props = doc.objectProps(object), width = 420, height = Math.round(Math.min(840, Math.max(120, (width * Number(props.height)) / Math.max(1, Number(props.width)))));
+  const made = await drawnChart(best.rows, recipe, width, height, true);
+  if (!made || editor.doc !== doc || editor.version !== version) return;
+  editor.change(L("차트 다시 그리기", "Draw chart again"), () => {
+    done(doc.raw.assignPictureImage(object.sec, object.para, object.path.length ? JSON.stringify(object.path) : "", object.ctl, made.bytes, width * 4, height * 4, "png"));
+    doc.setObjectProps(object, { description: made.alt });
   });
 }
 
