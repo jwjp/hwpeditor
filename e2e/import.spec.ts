@@ -163,3 +163,58 @@ test("saves pages as pictures", async ({ app, page }) => {
   await page.locator("dialog").getByText("모든 쪽").click();
   expect(Object.keys(unzipSync((await save()).bytes))).toHaveLength(2);
 });
+
+test("draws a chart from a table", async ({ app, page }) => {
+  await app.start();
+  await page.keyboard.type("분기\t신규\t해지");
+  for (const line of ["1분기\t120\t30", "2분기\t150\t42", "합계\t270\t72"]) { await page.keyboard.press("Enter"); await page.keyboard.type(line); }
+  await app.menu("편집", "모두 고르기");
+  await app.menu("표", "글을 표로 바꾸기");
+  await press(app, "바꾸기");
+  await expect.poll(() => tables(app)).toEqual(["4x3"]);
+  await app.read((editor) => {
+    const { raw } = editor.doc;
+    for (let para = 0; para < raw.getParagraphCount(0); para++) for (let ctl = 0; ctl < 4; ctl++) {
+      try { raw.getTableDimensions(0, para, ctl); } catch { continue; }
+      editor.select({ ctx: { t: "cell", sec: 0, para, path: [{ controlIndex: ctl, cellIndex: 0, cellParaIndex: 0 }] }, p: 0, o: 0 });
+    }
+  });
+  await app.menu("표", "표로 차트 만들기");
+  await expect(page.locator("canvas.chart-preview")).toHaveAttribute("aria-label", /신규: 1분기 120, 2분기 150; 해지: 1분기 30, 2분기 42/);
+  expect(await violationsOf(page)).toEqual([]);
+  await page.getByRole("button", { name: "원 차트" }).click();
+  await expect(page.locator("canvas.chart-preview")).toBeHidden();
+  await page.getByRole("button", { name: "꺾은선 차트" }).click();
+  await press(app, "넣기");
+  const pictures = () => app.read((editor) => editor.doc.objects(0).filter(({ type }) => type === "image").length);
+  await expect.poll(pictures).toBe(1);
+  await app.menu("편집", "실행 취소");
+  await expect.poll(pictures).toBe(0);
+});
+
+test("checks an official document", async ({ app, page }) => {
+  await app.start();
+  for (const line of ["1. 일시: 2026년 1월 6일 오후 3시", "3. 장소", "붙임  계획 1부."]) { await page.keyboard.type(line); await page.keyboard.press("Enter"); }
+  await app.menu("도구", "공문서 점검");
+  await expect(page.locator(".official-row")).toHaveCount(4);
+  expect(await violationsOf(page)).toEqual([]);
+  await press(app, "고치기");
+  await expect.poll(() => app.text()).toMatch(/1\. 일시: 2026\. 1\. 6\. 15:00\s+2\. 장소\s+붙임 {2}계획 1부\. {2}끝\./);
+  await app.menu("도구", "공문서 점검");
+  await expect(page.getByText("고칠 곳을 찾지 못했습니다.")).toBeVisible();
+});
+
+test("shows how far a conversion is, and can stop it", async ({ app, page }) => {
+  await app.start();
+  await page.keyboard.type("그대로");
+  const chooser = page.waitForEvent("filechooser");
+  await app.menu("파일", "열기");
+  await page.getByRole("button", { name: "버리고 계속" }).click({ timeout: 3000 }).catch(() => {});
+  await (await chooser).setFiles({ name: "긴 글.txt", mimeType: "text/plain", buffer: Buffer.from("한 줄입니다\n".repeat(60_000)) });
+  const discard = page.getByRole("button", { name: "버리고 계속" });
+  if (await discard.isVisible().catch(() => false)) await discard.click();
+  await expect(page.locator(".progress p")).toContainText("문서를 바꾸는 중", { timeout: 20_000 });
+  await page.locator(".progress").getByRole("button", { name: "취소" }).click();
+  await expect(page.locator(".progress")).toBeHidden();
+  expect(await app.text()).toContain("그대로");
+});

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 (2026-12-31)
+
+- 표로 차트를 만듭니다. 세로 막대, 가로 막대, 꺾은선, 원 가운데 골라 그림으로 넣습니다. Charts from the numbers of a table: columns, bars, lines or a pie, added as a picture.
+- 공문서 점검. 항목 기호의 순서, 날짜와 시각 표기, "끝." 표시를 확인하고 고칩니다. A check for Korean official documents: the order of item signs, dates, times and the end mark.
+- 표 안에도 수식을 넣을 수 있고, 표 안의 각주와 미주에 글을 쓸 수 있습니다. 워드와 마크다운에서 가져온 표의 수식과 각주도 그대로 옮깁니다. Equations can be added in tables, and notes there can have text. Both are also kept in tables from Word and Markdown.
+- 워드 머리말과 꼬리말의 그림을 옮깁니다. Pictures in the headers and footers of Word files are kept.
+- 워드, 마크다운, 텍스트를 바꾸는 동안 진행률을 보여 주고, 취소할 수 있습니다. Converting Word, Markdown and text files shows its progress and can be cancelled.
+
 ## 0.4.0 (2026-12-31)
 
 - 워드(DOCX), 마크다운, 텍스트 파일을 열어 한글 문서로 바꿉니다. 제목, 목록, 표, 그림, 각주, 수식, 머리말, 용지를 옮깁니다. Word (DOCX), Markdown and text files can be opened and become Hangul documents, with their headings, lists, tables, pictures, notes, formulas, headers and paper.

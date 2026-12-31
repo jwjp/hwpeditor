@@ -71,7 +71,8 @@ export class Files {
   /** The file that the document came from, also when it cannot be saved there. */
   source: FileSystemFileHandle | null = null;
   onOpened = () => {};
-  progress: (part: number | null, text?: string) => void = () => {};
+  /** With `stop`, the user can end the work. */
+  progress: (part: number | null, text?: string, stop?: () => void) => void = () => {};
 
   constructor(editor: Editor) {
     this.editor = editor;
@@ -93,8 +94,10 @@ export class Files {
   /** Reads a document without showing it, and asks for its password if there is one. */
   private async load(bytes: Uint8Array, name: string, kind: Kind): Promise<{ raw: HwpDocument; password?: string; lost?: number } | null> {
     if (kind === "docx" || kind === "md" || kind === "txt") {
-      const { buildDocument } = await import("../convert/build.ts");
-      return buildDocument(await readForeign(bytes, kind), baseName(name));
+      const { buildInSteps } = await import("../convert/build.ts");
+      const model = await readForeign(bytes, kind);
+      let stopped = false;
+      return buildInSteps(model, baseName(name), (part) => this.progress(part, L(`문서를 바꾸는 중 ${Math.floor(part * 100)}%`, `Converting the document, ${Math.floor(part * 100)}%`), () => { stopped = true; }), () => stopped);
     }
     let password: string | undefined;
     for (;;) {
@@ -145,7 +148,7 @@ export class Files {
       this.progress(1, L("문서를 여는 중", "Opening the document"));
       await new Promise((resolve) => setTimeout(resolve, 30));
       const loaded = await this.load(bytes, name, kind);
-      if (!loaded) return false;
+      if (!loaded) { this.progress(null); return false; }
       const { raw, password, lost } = loaded, foreign = FOREIGN.includes(kind);
       if (!raw.pageCount()) throw new Error(L("쪽이 없는 문서입니다", "The document has no pages"));
       // Only documents that were locked for distribution are converted by this.

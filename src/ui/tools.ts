@@ -3,13 +3,15 @@ import { done } from "../engine/doc.ts";
 import { asideOf, GRID, linesOf, makePara, makeSection, makeText, readModel, type Model } from "../convert/model.ts";
 import { L } from "../i18n.ts";
 import { insertModel } from "../convert/build.ts";
+import { chartData, describe, drawChart, misfit, type Form } from "../io/chart.ts";
+import { checkOfficial, type Finding, type Rule } from "../io/official.ts";
 import { compareLines, type Part, type Row } from "../io/diff.ts";
 import { ACCEPT, baseName, readMarkdown, type Files } from "../io/files.ts";
 import { parseRows, safeName } from "../io/merge.ts";
 import { cover, findPersonal, type Kind } from "../io/privacy.ts";
 import { download, h } from "../util.ts";
 import { icon } from "./icons.ts";
-import { check, dialog, field, segments, toast } from "./kit.ts";
+import { check, dialog, field, segments, textInput, toast } from "./kit.ts";
 
 // What works on the whole document: other formats, personal data, comparing.
 
@@ -166,6 +168,95 @@ export async function textToTable(editor: Editor) {
   const model: Model = { sections: [makeSection([{ kind: "table", rows: rows.length, cols, cells, align: "LEFT", framed: false }])], lists: new Map(), memos: [], lost: 0 };
   editor.select({ ctx, ...whole.b }, { ctx, ...whole.a });
   editor.insertContent(model, L("글을 표로 바꾸기", "Turn text into a table"));
+}
+
+/** Draws the numbers of a table, or of the cells that are selected, and puts the picture below the table. */
+export async function tableChart(editor: Editor) {
+  const { table, block, doc } = editor;
+  if (!table) return;
+  const cells = doc.cells(table), seen = new Set<number>();
+  const inside = cells.filter(({ cellIdx, row, col }) => !seen.has(cellIdx) && !!seen.add(cellIdx) && (!block || (row >= block.r0 && row <= block.r1 && col >= block.c0 && col <= block.c1)));
+  const top = Math.min(...inside.map(({ row }) => row)), left = Math.min(...inside.map(({ col }) => col));
+  const rows = Array.from({ length: Math.max(...inside.map(({ row }) => row)) - top + 1 }, () => Array<string>(Math.max(...inside.map(({ col }) => col)) - left + 1).fill(""));
+  for (const { cellIdx, row, col } of inside) {
+    const ctx = doc.cellCtx(table, cellIdx), last = doc.paraCount(ctx) - 1;
+    rows[row - top][col - left] = doc.textOf({ ctx, a: { p: 0, o: 0 }, b: { p: last, o: doc.paraLength(ctx, last) } });
+  }
+  let turned = false, totals = false, form: Form = "column";
+  if (!chartData(rows) && !chartData(rows, true)) return toast(L("표에 숫자가 없어서 차트를 만들 수 없습니다", "This table has no numbers to draw"));
+  if (!chartData(rows)) turned = true;
+  const width = 420, height = 240, canvas = h("canvas", { width: width * 3, height: height * 3, class: "chart-preview", role: "img" });
+  const context = canvas.getContext("2d")!, note = h("p", { class: "hint", role: "status" });
+  const read = () => chartData(rows, turned, totals);
+  const draw = () => {
+    const data = read(), wrong = data ? misfit(data, form) : null;
+    context.setTransform(3, 0, 0, 3, 0, 0);
+    context.clearRect(0, 0, width, height);
+    canvas.hidden = !data || !!wrong;
+    if (data && !wrong) { drawChart(context, data, form, title.value.trim(), width, height, getComputedStyle(document.body).fontFamily); canvas.setAttribute("aria-label", describe(data, title.value.trim())); }
+    note.textContent = !data ? L("이 방향으로는 숫자를 찾지 못했습니다.", "No numbers were found in this direction.") : wrong === "many" ? L("계열이 8개보다 많습니다. 필요한 칸만 골라서 다시 해 보세요.", "There are more than 8 series. Select only the cells you need.")
+      : wrong === "parts" ? L("원 차트는 한 계열을 8조각까지 그립니다. 필요한 칸만 골라서 다시 해 보세요.", "A pie shows one series with up to 8 parts. Select only the cells you need.") : wrong === "negative" ? L("원 차트에는 0보다 큰 수만 쓸 수 있습니다.", "A pie needs numbers above zero.") : L("그림으로 들어갑니다. 표를 고치면 차트를 다시 만드세요.", "It is added as a picture. After changing the table, make the chart again.");
+  };
+  const title = textInput("", { placeholder: L("제목 (없어도 됩니다)", "Title (optional)"), oninput: draw });
+  const forms = segments<Form>(form, [["column", L("세로 막대", "Columns"), L("세로 막대 차트", "Column chart")], ["bar", L("가로 막대", "Bars"), L("가로 막대 차트", "Bar chart")], ["line", L("꺾은선", "Line"), L("꺾은선 차트", "Line chart")], ["pie", L("원", "Pie"), L("원 차트", "Pie chart")]], (value) => { form = value; draw(); });
+  draw();
+  const ok = await dialog({ title: L("표로 차트 만들기", "Make a chart from the table"), wide: true, ok: L("넣기", "Insert"), read: () => { const data = read(); return data && !misfit(data, form) ? true : undefined; }, body: h("div", {}, h("div", { class: "field" }, h("span", {}, L("모양", "Type")), forms), field(L("제목", "Title"), title), check(L("줄과 칸을 바꿔서 그리기", "Swap rows and columns"), turned, (on) => { turned = on; draw(); }), check(L("합계도 그리기", "Include totals"), totals, (on) => { totals = on; draw(); }), canvas, note) });
+  const data = read();
+  if (!ok || !data) return;
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob || editor.doc !== doc) return;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  editor.change(L("차트", "Chart"), () => {
+    const ctx = { t: "body", sec: table.sec } as const;
+    if (table.para + 1 >= doc.paraCount(ctx)) doc.split({ ctx, p: table.para, o: doc.paraLength(ctx, table.para) });
+    const p = table.para + 1;
+    doc.split({ ctx, p, o: 0 });
+    insertModel(doc, { ctx, p, o: 0 }, { sections: [makeSection([makePara([{ kind: "image", name: "chart.png", bytes, width, height, alt: describe(data, title.value.trim()) }])])], lists: new Map(), memos: [], lost: 0 });
+    doc.formatPara(ctx, p, { alignment: "center", headType: "None", numberingId: 0 });
+    editor.select({ ctx, p, o: doc.paraLength(ctx, p) });
+  });
+}
+
+// Official documents
+
+const RULES: Record<Rule, string> = { item: L("항목 기호", "Item signs"), date: L("날짜", "Dates"), time: L("시각", "Times"), end: L("끝 표시", "End mark") };
+export async function officialCheck(editor: Editor) {
+  editor.settle();
+  const { doc } = editor, jobs: (Finding & { sec: number })[] = [];
+  for (let sec = 0; sec < doc.sectionCount; sec++) {
+    const lines = Array.from({ length: doc.raw.getParagraphCount(sec) }, (_, p) => doc.raw.getTextRange(sec, p, 0, doc.raw.getParagraphLength(sec, p)));
+    // Only the end of the last section is the end of the document.
+    jobs.push(...checkOfficial(lines).filter(({ rule }) => rule !== "end" || sec === doc.sectionCount - 1).map((one) => ({ ...one, sec })));
+  }
+  const limits = L("본문의 글만 봅니다. 표 안의 글과 자동 번호, 띄어쓰기는 확인하지 않습니다. 기준은 「행정업무의 운영 및 혁신에 관한 규정」과 그 시행규칙입니다.", "Only the main text is checked, not tables, automatic numbers or spacing. The rules are those of the Korean regulation on administrative work.");
+  if (!jobs.length) return void dialog({ title: L("공문서 점검", "Check official document"), cancel: null, body: h("div", {}, h("p", {}, L("고칠 곳을 찾지 못했습니다.", "Nothing to correct was found.")), h("p", { class: "hint" }, limits)) });
+  const chosen = new Set(jobs.filter(({ fix }) => fix !== undefined));
+  const go = (event: Event, job: (typeof jobs)[number]) => {
+    (event.currentTarget as HTMLElement).closest("dialog")!.close();
+    const ctx = { t: "body", sec: job.sec } as const;
+    editor.select({ ctx, p: job.p, o: doc.fromText(ctx, job.p, job.to) }, { ctx, p: job.p, o: doc.fromText(ctx, job.p, job.from) });
+  };
+  const shown = (text: string) => text.replace(/^ +$/, (gap) => L(`빈칸 ${gap.length}개`, `${gap.length} space(s)`)).trim().slice(0, 40);
+  const row = (job: (typeof jobs)[number]) => {
+    const text = job.rule === "end" && job.fix !== undefined && !job.old.trim() ? L("글 끝에 ‘  끝.’ 넣기", "Add “  끝.” at the end")
+      : job.fix === undefined ? L("‘끝.’ 표시가 없습니다. 본문이 끝나는 곳에 두 칸을 띄우고 ‘끝.’을 쓰세요.", "The end mark is missing. Write “끝.” after two spaces where the text ends.") : job.rule === "end" ? L("‘끝.’ 앞을 두 칸 띄우고 마침표 찍기", "Two spaces before “끝.” and a period after it") : `${shown(job.old)} → ${job.fix}`;
+    return h("div", { class: "official-row" }, job.fix === undefined ? h("span", {}, text) : check(text, true, (on) => { if (on) chosen.add(job); else chosen.delete(job); }),
+      h("button", { type: "button", class: "round", "aria-label": L("문서에서 보기", "Show in the document"), title: L("문서에서 보기", "Show in the document"), onclick: (event: Event) => go(event, job) }, icon("search", 14)));
+  };
+  const list = h("div", { class: "privacy-list" }, ...(Object.keys(RULES) as Rule[]).filter((rule) => jobs.some((job) => job.rule === rule)).map((rule) => h("fieldset", {}, h("legend", {}, RULES[rule]), ...jobs.filter((job) => job.rule === rule).map(row))));
+  const fixable = chosen.size > 0;
+  const ok = await dialog({ title: L("공문서 점검", "Check official document"), wide: true, ok: fixable ? L("고치기", "Correct") : L("닫기", "Close"), cancel: fixable ? undefined : null, body: h("div", {}, h("p", {}, fixable ? L("고른 것을 고칩니다. 인용한 글이나 고유한 이름은 빼 주세요.", "The chosen ones are corrected. Leave out quotations and names.") : L("직접 고쳐야 할 곳입니다.", "These need your own correction.")), list, h("p", { class: "hint" }, limits)) });
+  if (!ok || !chosen.size || editor.doc !== doc) return;
+  editor.change(L("공문서 고치기", "Correct official document"), () => {
+    // From the end on, so that the places of the earlier ones stay the same.
+    for (const { sec, p, from, to, fix } of [...chosen].sort((a, b) => b.sec - a.sec || b.p - a.p || b.from - a.from)) {
+      const ctx = { t: "body", sec } as const, a = doc.fromText(ctx, p, from), b = to > from ? doc.fromText(ctx, p, to - 1) + 1 : doc.paraLength(ctx, p);
+      // New text takes the look of what stands before it, which is the old text.
+      doc.insert({ ctx, p, o: b }, fix!);
+      if (to > from) doc.remove({ ctx, a: { p, o: a }, b: { p, o: b } });
+    }
+  });
+  toast(L(`${chosen.size}곳을 고쳤습니다`, `${chosen.size} place(s) corrected`), { action: [L("되돌리기", "Undo"), () => editor.undo()], time: 6000 });
 }
 
 // Personal data

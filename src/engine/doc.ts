@@ -267,6 +267,50 @@ export class Doc {
     return at;
   }
 
+  /**
+   * Equations and the text of notes can only be written in the body. For a cell they are made at the
+   * end of the body, copied over and taken away again. Returns the number of the control in its paragraph.
+   */
+  insertEquation({ ctx, p, o }: Pos, script: string, size: number, color: number) {
+    if (ctx.t === "body") done(this.raw.insertEquation(ctx.sec, p, o, script, size, color));
+    else {
+      this.throughBody({ ctx, p, o }, (sec, para, at) => done(this.raw.insertEquation(sec, para, at, script, size, color)).controlIdx ?? 0, (sec, para, ctl) => this.raw.deleteEquationControl(sec, para, ctl));
+      this.padForEquation(ctx, size);
+    }
+  }
+  /** Equations are drawn a little lower than their place, and cells would cut them off. */
+  private padForEquation(ctx: Ctx, size: number) {
+    const table = this.tableAt(ctx);
+    if (!table) return;
+    const at = [table.sec, table.para, J(table.path), table.cell] as const, need = Math.round(size * 0.7);
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = parse<Record<string, number>>(this.raw.getCellPropertiesByPath(...at));
+    if (paddingBottom < need) done(this.raw.setCellPropertiesByPath(...at, J({ applyInnerMargin: true, paddingLeft, paddingRight, paddingTop, paddingBottom: need })));
+  }
+  insertNote({ ctx, p, o }: Pos, end: boolean, text: string) {
+    const make = (sec: number, para: number, at: number) => {
+      const { controlIdx = 0 } = done(end ? this.raw.insertEndnote(sec, para, at) : this.raw.insertFootnote(sec, para, at));
+      const note: Ctx = { t: "note", sec, para, ctl: controlIdx };
+      let place: Pos = { ctx: note, p: 0, o: this.paraLength(note, 0) };
+      text.split("\n").forEach((line, index) => { if (index) place = this.split(place); if (line) place = this.insert(place, line); });
+      return controlIdx;
+    };
+    if (ctx.t === "body") return make(ctx.sec, p, this.toText(ctx, p, o));
+    this.throughBody({ ctx, p, o }, (sec, para) => make(sec, para, this.raw.getParagraphLength(sec, para)), (sec, para, ctl) => this.raw.deleteFootnote(sec, para, ctl));
+    return 0;
+  }
+  private throughBody({ ctx, p, o }: Pos, make: (sec: number, para: number, at: number) => number, drop: (sec: number, para: number, ctl: number) => string) {
+    if (ctx.t !== "cell") throw new Error("Only the body and cells take this");
+    const { raw } = this, para = raw.getParagraphCount(ctx.sec) - 1;
+    const ctl = make(ctx.sec, para, raw.getLogicalLength(ctx.sec, para));
+    try {
+      done(raw.copyControl(ctx.sec, para, "", ctl));
+      done(raw.pasteInternalInCellByPathLogical(ctx.sec, ctx.para, pathOf(ctx.path, p), o));
+    } finally {
+      raw.clearClipboard();
+      done(drop(ctx.sec, para, ctl));
+    }
+  }
+
   split(pos: Pos): Pos {
     const { ctx, p, o } = pos;
     // An empty field at the caret would move down with the rest, so it holds a character meanwhile.

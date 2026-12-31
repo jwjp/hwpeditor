@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { initSync } from "@rhwp/core";
 import { strToU8, zipSync } from "fflate";
-import { buildDocument, insertModel } from "../src/convert/build.ts";
+import { buildDocument, buildInSteps, insertModel } from "../src/convert/build.ts";
 import { fromDocx } from "../src/convert/from-docx.ts";
 import { fromLatex } from "../src/convert/from-latex.ts";
 import { fromMarkdown } from "../src/convert/from-markdown.ts";
@@ -145,7 +145,8 @@ describe("putting content into a document", () => {
     insertModel(doc, { ctx: cell, p: 0, o: 1 }, fromMarkdown("- 목록\n\n| 안 |\n|---|\n| 표 |\n\n$x^2$ 끝"));
     const [table] = tables(readModel(doc.raw.exportHwpx()).sections[0].blocks);
     const inner = table.cells[3].blocks;
-    expect(inner.map(textOf).filter(Boolean)).toEqual(["2", "목록", "안|표", "x^{2} 끝"]);
+    expect(inner.map(textOf).filter(Boolean)).toEqual(["2", "목록", "안|표", " 끝"]);
+    expect(paras(inner).flatMap(({ inlines }) => inlines).find(({ kind }) => kind === "equation")).toMatchObject({ script: "x^{2}" });
   });
   it("joins the pieces of a long table", () => {
     const rows = 210, cols = 5;
@@ -161,5 +162,40 @@ describe("putting content into a document", () => {
     expect([table.rows, table.cols, table.cells.length]).toEqual([rows, cols, rows * cols - 2]);
     expect(table.cells.filter((cell) => cell.rows > 1).map(({ row }) => row)).toEqual([10, 79]);
     expect(textOf(table.cells[table.cells.length - 1].blocks[0])).toBe(String(rows * cols - 1));
+  });
+});
+
+describe("what the engine has no direct way for", () => {
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (char) => char.charCodeAt(0));
+  it("keeps notes and formulas in tables", () => {
+    const { blocks, doc } = through(fromMarkdown("| 가[^1] | $\\frac{a}{b}$ |\n|---|---|\n| 나[^2] | 끝 |\n\n뒤\n\n[^1]: 첫 각주\n[^2]: 둘째 각주"));
+    const [table] = tables(blocks), found = table.cells.flatMap((cell) => paras(cell.blocks)).flatMap(({ inlines }) => inlines);
+    expect(found.flatMap((one) => (one.kind === "note" ? [one.blocks.map(textOf).join().trim()] : []))).toEqual(["첫 각주", "둘째 각주"]);
+    expect(found.filter(({ kind }) => kind === "equation")).toMatchObject([{ script: "{{a} over {b}}" }]);
+    // Nothing of the detour stays in the body.
+    expect(paras(blocks).flatMap(({ inlines }) => inlines).map(({ kind }) => kind)).toEqual(["text"]);
+    expect(doc.pageCount).toBe(1);
+  });
+  it("puts pictures into headers and footers", () => {
+    const model = fromText("본문\n둘째"), picture = { kind: "image", name: "a.png", bytes: png, width: 60, height: 80, alt: "로고" } as const;
+    const [first] = fromText("앞뒤").sections[0].blocks as Para[], [text] = first.inlines;
+    if (text.kind !== "text") throw new Error();
+    model.sections[0].headers.push({ apply: "BOTH", blocks: [{ ...first, inlines: [{ ...text, text: "앞" }, picture, { ...text, text: "뒤" }] }] });
+    model.sections[0].footers.push({ apply: "BOTH", blocks: [{ ...first, inlines: [picture] }] });
+    const { model: again, lost, blocks, doc } = through(model), [section] = again.sections;
+    expect(lost).toBe(0);
+    expect(paras(section.headers[0].blocks)[0].inlines).toMatchObject([{ text: "앞" }, { kind: "image", alt: "로고", width: 60, height: 80 }, { text: "뒤" }]);
+    expect(paras(section.footers[0].blocks)[0].inlines.filter(({ kind }) => kind === "image")).toHaveLength(1);
+    expect(blocks.map(textOf)).toEqual(["본문", "둘째"]);
+    expect(section.margin.header).toBeGreaterThanOrEqual(80);
+    expect([doc.pageCount, /<image/.test(doc.raw.renderPageSvg(0))]).toEqual([1, true]);
+  });
+  it("converts in steps that can be stopped", async () => {
+    const model = fromText(Array.from({ length: 800 }, (_, index) => `${index}번째 줄`).join("\n")), parts: number[] = [];
+    const whole = await buildInSteps(model, "", (part) => parts.push(part), () => false);
+    expect(whole!.raw.getParagraphCount(0)).toBe(800);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts).toEqual([...parts].sort((a, b) => a - b));
+    expect(await buildInSteps(model, "", () => {}, () => true)).toBeNull();
   });
 });

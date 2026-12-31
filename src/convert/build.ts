@@ -1,4 +1,5 @@
 import { HwpDocument } from "@rhwp/core";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { Doc, done, pathOf } from "../engine/doc.ts";
 import type { CharProps, Ctx, Line, ParaProps, Pos, TableRef } from "../engine/types.ts";
 import { length } from "../util.ts";
@@ -58,8 +59,20 @@ export function pictureOf(bytes: Uint8Array): { extension: string; width: number
 
 const plain = (blocks: Block[]): string => blocks.map((block) => (block.kind === "para" ? block.inlines.map((one) => (one.kind === "text" ? one.text : one.kind === "equation" ? one.script : "")).join("") : block.cells.map((cell) => plain(cell.blocks)).join("\t"))).join("\n");
 
+const sizeOf = (blocks: Block[]): number => blocks.reduce((sum, block) => sum + (block.kind === "para" ? 1 : block.cells.reduce((all, cell) => all + 1 + sizeOf(cell.blocks), 1)), 0);
+/** The work of the writer goes in steps, so that a page can show how far it is and stop it. */
+type Steps<T = void> = Generator<void, T>;
+const finish = <T>(steps: Steps<T>): T => { for (;;) { const { done: over, value } = steps.next(); if (over) return value as T; } };
+
+/** Stands in a header for a picture, which the engine cannot put there. */
+const SPOT = (index: number) => `\ue0f0${index}\ue0f1`;
+
 class Writer {
   lost = 0;
+  /** How many paragraphs, cells and tables are written. */
+  written = 0;
+  /** Pictures of headers and footers. */
+  readonly banners: { picture: Exclude<Inline, { kind: "text" | "page" | "equation" | "note" }>; room: number }[] = [];
   private numberings = new Map<string, number>();
   private memosDone = new Set<number>();
   private headings: Map<number, number>;
@@ -75,16 +88,18 @@ class Writer {
   }
 
   /** Writes blocks in front of paragraph `p`. Without `keep`, the last one goes into that paragraph itself, which has to be empty. Returns the place behind them. */
-  write(ctx: Ctx, p: number, blocks: Block[], room: number, keep: boolean): number {
-    blocks.forEach((block, index) => {
+  *write(ctx: Ctx, p: number, blocks: Block[], room: number, keep: boolean): Steps<number> {
+    for (const [index, block] of blocks.entries()) {
       if (keep || index < blocks.length - 1) this.doc.split({ ctx, p, o: 0 });
       const before = this.doc.paraCount(ctx);
       const { headType } = this.doc.paraProps(ctx, p);
       if (headType && headType !== "None") { this.doc.applyStyle(ctx, p, 0); this.doc.formatPara(ctx, p, { headType: "None", numberingId: 0 }); }
       if (block.kind === "para") this.para(ctx, p, block);
-      else this.table(ctx, p, block, room);
+      else yield* this.table(ctx, p, block, room);
       p += 1 + this.doc.paraCount(ctx) - before;
-    });
+      this.written++;
+      yield;
+    }
     return p;
   }
 
@@ -133,9 +148,9 @@ class Writer {
     for (const one of list) {
       if (one.kind === "text") say(one.text, one.char, one.link, one.memos);
       else if (one.kind === "page") continue;
-      // The engine has no way to put these into cells.
-      else if (one.kind === "equation" && ctx.t !== "body") say(one.script);
-      else if (one.kind === "note" && ctx.t !== "body") say(` (${plain(one.blocks).trim().replace(/\s*\n\s*/g, " ")})`);
+      // Only the body and cells can hold these.
+      else if (one.kind === "equation" && ctx.t !== "body" && ctx.t !== "cell") say(one.script);
+      else if (one.kind === "note" && ctx.t !== "body" && ctx.t !== "cell") say(` (${plain(one.blocks).trim().replace(/\s*\n\s*/g, " ")})`);
       else objects.push({ at, one });
     }
     if (text) doc.insert({ ctx, p, o }, text);
@@ -176,14 +191,11 @@ class Writer {
     const { raw } = this.doc;
     if (one.kind === "equation") {
       const color = one.color || "#000000";
-      done(raw.insertEquation(ctx.sec, p, o, one.script, hu(one.size || 10), parseInt(color.slice(5, 7) + color.slice(3, 5) + color.slice(1, 3), 16)));
+      this.doc.insertEquation({ ctx, p, o }, one.script, hu(one.size || 10), parseInt(color.slice(5, 7) + color.slice(3, 5) + color.slice(1, 3), 16));
       return true;
     }
     if (one.kind === "note") {
-      const { controlIdx } = done(one.end ? raw.insertEndnote(ctx.sec, p, this.doc.toText(ctx, p, o)) : raw.insertFootnote(ctx.sec, p, this.doc.toText(ctx, p, o)));
-      const note: Ctx = { t: "note", sec: ctx.sec, para: p, ctl: controlIdx ?? 0 };
-      let at: Pos = { ctx: note, p: 0, o: this.doc.paraLength(note, 0) };
-      plain(one.blocks).trim().split("\n").forEach((line, index) => { if (index) at = this.doc.split(at); if (line) at = this.doc.insert(at, line); });
+      this.doc.insertNote({ ctx, p, o }, one.end, plain(one.blocks).trim());
       return true;
     }
     const kind = pictureOf(one.bytes);
@@ -204,12 +216,14 @@ class Writer {
   }
   private room = 42_000;
 
-  private table(ctx: Ctx, p: number, table: Table, room: number) {
+  private *table(ctx: Ctx, p: number, table: Table, room: number): Steps {
     const { doc } = this;
+    const writer = this;
     const { raw } = doc;
     const cells = table.cells.filter(({ row, col, rows, cols }) => row >= 0 && col >= 0 && row + rows <= table.rows && col + cols <= table.cols);
     if (!cells.length || table.rows * table.cols > MOST_CELLS || (ctx.t !== "body" && ctx.t !== "cell")) {
       if (cells.length) doc.insert({ ctx, p, o: 0 }, plain([table]).slice(0, 100_000).replace(/\n/g, " "));
+      this.written += sizeOf([table]) - 1;
       return;
     }
     // Cells that span columns say little about the single ones, so those come last.
@@ -232,7 +246,7 @@ class Writer {
     const outer = this.room;
 
     /** Makes the rows from `start` on as a table in paragraph `at`. */
-    const make = (at: number, start: number, rowCount: number): TableRef => {
+    const make = function* (at: number, start: number, rowCount: number): Steps<TableRef> {
       const options = { rowCount, colCount: table.cols, colWidths, rowHeights: rowHeights.slice(start, start + rowCount) };
       let ref: TableRef;
       if (ctx.t === "body") {
@@ -246,39 +260,43 @@ class Writer {
       for (const { row, col, rows, cols, blocks, box, valign, header } of cells) {
         if (row < start || row >= start + rowCount) continue;
         const index = (row - start) * table.cols + col;
-        this.room = Math.max(500, colWidths.slice(col, col + cols).reduce((sum, one) => sum + one, 0) - 1020);
-        if (blocks.length) this.write(doc.cellCtx(ref, index), 0, blocks, this.room, false);
+        writer.room = Math.max(500, colWidths.slice(col, col + cols).reduce((sum, one) => sum + one, 0) - 1020);
+        if (blocks.length) yield* writer.write(doc.cellCtx(ref, index), 0, blocks, writer.room, false);
+        writer.written++;
         done(raw.setCellPropertiesByPath(ref.sec, ref.para, path, index, J({
           borderLeft: lineOf(box.left ?? beside(row, col - 1)?.right ?? null), borderRight: lineOf(box.right ?? beside(row, col + cols)?.left ?? null), borderTop: lineOf(box.top ?? beside(row - 1, col)?.bottom ?? null), borderBottom: lineOf(box.bottom ?? beside(row + rows, col)?.top ?? null),
           ...(box.fill ? { fillType: "solid", fillColor: box.fill, patternColor: "#000000", patternType: -1 } : {}), verticalAlign: valign === "CENTER" ? 1 : valign === "BOTTOM" ? 2 : 0, isHeader: header,
         })));
       }
-      merge(ref, start, (row, rows) => row >= start && row + rows <= start + rowCount);
+      yield* merge(ref, start, (row, rows) => row >= start && row + rows <= start + rowCount);
       return ref;
     };
     const wide = cells.filter(({ rows, cols }) => rows > 1 || cols > 1).sort((a, b) => b.row - a.row || b.col - a.col);
-    const merge = (ref: TableRef, start: number, fits: (row: number, rows: number) => boolean) => {
-      for (const { row, col, rows, cols } of wide) if (fits(row, rows)) done(raw.mergeTableCellsByPath(ref.sec, ref.para, J(ref.path), row - start, col, row - start + rows - 1, col + cols - 1));
+    const merge = function* (ref: TableRef, start: number, fits: (row: number, rows: number) => boolean): Steps {
+      for (const { row, col, rows, cols } of wide) if (fits(row, rows)) yield void done(raw.mergeTableCellsByPath(ref.sec, ref.para, J(ref.path), row - start, col, row - start + rows - 1, col + cols - 1));
     };
 
     // Each call takes longer the more cells a table has, so a long one is made in pieces that are joined at the end.
     const step = ctx.t === "body" && table.rows * table.cols > PIECE * 2 ? Math.max(1, Math.ceil(PIECE / table.cols)) : table.rows;
     const before = doc.paraCount(ctx);
-    const ref = make(p, 0, Math.min(step, table.rows));
+    const ref = yield* make(p, 0, Math.min(step, table.rows));
     if (ctx.t === "body") done(raw.setTablePropertiesByPath(ref.sec, ref.para, J(ref.path), J({ pageBreak: 1, repeatHeader: cells.some(({ header }) => header), ...(table.gap ? { outerTop: hu(table.gap), outerBottom: hu(table.gap) } : {}), ...(table.align === "CENTER" ? { horzAlign: "Center" } : table.align === "RIGHT" ? { horzAlign: "Right" } : {}) })));
     let pieces = 1;
-    for (let start = step; start < table.rows; start += step) make(p + pieces++, start, Math.min(step, table.rows - start));
-    for (let index = 1; index < pieces; index++) done(raw.mergeTableWithNextByPath(ref.sec, ref.para, J(ref.path)));
-    if (pieces > 1) merge(ref, 0, (row, rows) => Math.floor(row / step) !== Math.floor((row + rows - 1) / step));
+    for (let start = step; start < table.rows; start += step) yield* make(p + pieces++, start, Math.min(step, table.rows - start));
+    for (let index = 1; index < pieces; index++) yield void done(raw.mergeTableWithNextByPath(ref.sec, ref.para, J(ref.path)));
+    if (pieces > 1) yield* merge(ref, 0, (row, rows) => Math.floor(row / step) !== Math.floor((row + rows - 1) / step));
     this.room = outer;
     // The engine leaves an empty paragraph behind the table. It is only needed where nothing else follows.
     for (let extra = doc.paraCount(ctx) - before; extra > 0; extra--) if (p + 2 < doc.paraCount(ctx)) doc.merge(ctx, p + 1);
   }
 
-  section(sec: number, section: Section, last: boolean): void {
+  *section(sec: number, section: Section, last: boolean): Steps {
     const { raw } = this.doc;
     const wide = section.width > section.height;
-    const { left, right, top, bottom, header, footer } = section.margin;
+    const { left, right, top, bottom } = section.margin;
+    // As in Word, tall pictures move the text down.
+    const tall = (bands: Section["headers"]) => Math.min(section.height / 4, Math.max(0, ...bands.flatMap(({ blocks }) => bandParas(blocks)).flatMap(({ inlines }) => inlines).map((one) => (one.kind === "image" ? one.height + 4 : 0))));
+    const header = Math.max(section.margin.header, tall(section.headers)), footer = Math.max(section.margin.footer, tall(section.footers));
     const page = JSON.parse(raw.getPageDef(sec)) as Record<string, unknown>;
     done(raw.setPageDef(sec, J({ ...page, width: hu(wide ? section.height : section.width), height: hu(wide ? section.width : section.height), landscape: wide, marginLeft: hu(left), marginRight: hu(right), marginTop: hu(top), marginBottom: hu(bottom), marginHeader: hu(header), marginFooter: hu(footer), marginGutter: 0 })));
     const columns = Math.min(10, Math.max(1, section.columns));
@@ -287,11 +305,11 @@ class Writer {
     for (const [bands, isHeader] of [[section.headers, true], [section.footers, false]] as const) {
       for (const { apply, blocks } of bands) try { this.band({ t: "hf", sec, header: isHeader, apply: apply === "EVEN" ? 1 : apply === "ODD" ? 2 : 0 }, blocks); } catch (error) { console.warn(error); this.lost++; }
     }
-    const end = this.write({ t: "body", sec }, 0, section.blocks, this.room, !last);
+    const end = yield* this.write({ t: "body", sec }, 0, section.blocks, this.room, !last);
     if (!last) done(raw.splitSection(sec, end, 0));
   }
   private band(ctx: Ctx & { t: "hf" }, blocks: Block[]) {
-    const paras = blocks.flatMap(function flat(block): Para[] { return block.kind === "para" ? [block] : block.cells.flatMap((cell) => cell.blocks.flatMap(flat)); });
+    const paras = bandParas(blocks);
     if (!paras.some(({ inlines }) => inlines.length)) return;
     const { raw } = this.doc;
     done(raw.createHeaderFooter(ctx.sec, ctx.header, ctx.apply));
@@ -305,12 +323,42 @@ class Writer {
           const look = charProps(one.char);
           if (Object.keys(look).length) this.doc.formatChars({ ctx, a: { p, o }, b: { p, o: to } }, look);
           o = to;
-        } else if (one.kind !== "text") this.lost++;
+        } else if (one.kind === "image" && pictureOf(one.bytes)) o = this.doc.insert({ ctx, p, o }, SPOT(this.banners.push({ picture: one, room: this.room }) - 1)).o;
+        else if (one.kind !== "text") this.lost++;
       }
       this.doc.formatPara(ctx, p, { alignment: ALIGNS[para.align] ?? "justify" });
     });
   }
   setRoom(room: number) { this.room = room; }
+  /** Puts a picture of a header at the end of the body, from where `moveBanners` takes it. */
+  banner(index: number) {
+    const { picture, room } = this.banners[index], ctx: Ctx = { t: "body", sec: 0 }, p = this.doc.paraCount(ctx) - 1;
+    this.room = room;
+    this.object({ ctx, p, o: this.doc.paraLength(ctx, p) }, { ...picture, alt: SPOT(index) + picture.alt });
+  }
+}
+/** Headers cannot hold tables, so the cells follow one another. */
+function bandParas(blocks: Block[]): Para[] { return blocks.flatMap((block) => (block.kind === "para" ? [block] : block.cells.flatMap((cell) => bandParas(cell.blocks)))); }
+
+/** Moves the pictures at the end of the body to their places in headers and footers, in the file itself. */
+function moveBanners(bytes: Uint8Array, count: number): Uint8Array {
+  const files = unzipSync(bytes), names = Object.keys(files).filter((name) => /^Contents\/section\d+\.xml$/.test(name));
+  const texts = new Map(names.map((name) => [name, strFromU8(files[name])]));
+  const pictures = new Map<string, string>(), first = "Contents/section0.xml";
+  texts.set(first, texts.get(first)!.replace(/<hp:pic [\s\S]*?<\/hp:pic>/g, (picture) => {
+    const spot = /\ue0f0\d+\ue0f1/.exec(picture)?.[0];
+    if (!spot) return picture;
+    pictures.set(spot, picture.replace(spot, ""));
+    return "";
+  }));
+  for (const [name, text] of texts) {
+    let next = text;
+    for (let index = 0; index < count; index++) next = next.replaceAll(SPOT(index), () => `</hp:t>${pictures.get(SPOT(index)) ?? ""}<hp:t>`);
+    // The stored lines are those from before the move.
+    files[name] = strToU8(next.replace(/<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, ""));
+  }
+  const { mimetype, ...rest } = files;
+  return zipSync({ mimetype: [mimetype, { level: 0 }], ...rest });
 }
 
 /** Headings keep their level, but show no numbers besides those in their text. */
@@ -323,20 +371,54 @@ function inBatch<T>(raw: HwpDocument, run: () => T): T {
   try { return run(); } finally { raw.endBatch(); }
 }
 
-/** A new document with the content of the model. */
-export function buildDocument(model: Model, title = ""): { raw: HwpDocument; lost: number } {
-  const raw = HwpDocument.createEmpty();
+/** A new document with the content of the model. Each step tells which part of it is done. */
+function* build(model: Model, title: string): Generator<number, { raw: HwpDocument; lost: number }> {
+  let raw = HwpDocument.createEmpty(), usable = true, whole = false;
   try {
     raw.createBlankDocument();
     raw.setDocumentSummary(J({ title, author: "", lastSavedBy: "" }));
     hideOutlineNumbers(raw);
     const writer = new Writer(new Doc(raw), model, true);
-    inBatch(raw, () => model.sections.forEach((section, index) => writer.section(index, section, index === model.sections.length - 1)));
+    const all = Math.max(1, model.sections.reduce((sum, { blocks }) => sum + sizeOf(blocks), 0));
+    raw.beginBatch();
+    for (const [index, section] of model.sections.entries()) for (const _ of writer.section(index, section, index === model.sections.length - 1)) yield Math.min(1, writer.written / all);
+    writer.banners.forEach((_, index) => writer.banner(index));
+    raw.endBatch();
+    if (writer.banners.length) {
+      const moved = new HwpDocument(moveBanners(raw.exportHwpx(), writer.banners.length));
+      raw.free();
+      raw = moved;
+    }
+    whole = true;
     return { raw, lost: model.lost + writer.lost };
   } catch (error) {
-    if (!(error instanceof WebAssembly.RuntimeError)) raw.free();
+    usable = !(error instanceof WebAssembly.RuntimeError);
     throw error;
+  } finally {
+    // Also reached when the work is stopped between two steps.
+    if (!whole && usable) raw.free();
   }
+}
+export function buildDocument(model: Model, title = ""): { raw: HwpDocument; lost: number } {
+  const steps = build(model, title);
+  for (;;) { const { done: over, value } = steps.next(); if (over) return value; }
+}
+/** The same with pauses, in which the page can draw and take clicks. Returns null after a stop. */
+export async function buildInSteps(model: Model, title: string, progress: (part: number) => void, stopped: () => boolean): Promise<{ raw: HwpDocument; lost: number } | null> {
+  const steps = build(model, title), { port1, port2 } = new MessageChannel();
+  // Unlike timers, messages are not held back while the page is in the background.
+  const pause = () => new Promise<void>((resolve) => { port1.onmessage = () => resolve(); port2.postMessage(0); });
+  try {
+    for (let from = performance.now(); ;) {
+      const { done: over, value } = steps.next();
+      if (over) return value;
+      if (performance.now() - from < 60) continue;
+      progress(value);
+      await pause();
+      if (stopped()) { steps.return(null as never); return null; }
+      from = performance.now();
+    }
+  } finally { port1.close(); }
 }
 
 const NUMBERED = /^\s*(?:제?\s*\d+(?:[.\-]\d+)*[.)장절]?|[가-하][.)]|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX]+[.)])\s/;
@@ -372,7 +454,7 @@ export function insertModel(doc: Doc, pos: Pos, model: Model): { end: Pos; lost:
     let { p } = pos;
     const size = doc.paraLength(ctx, p), empty = size === 0;
     if (pos.o > 0) { p = doc.split(pos).p; }
-    const after = writer.write(ctx, p, blocks, room, true);
+    const after = finish(writer.write(ctx, p, blocks, room, true));
     // The paragraph that was left behind goes, unless it holds text or stands behind a table.
     const tail = blocks[blocks.length - 1];
     if ((empty || pos.o === size) && tail?.kind === "para" && doc.paraLength(ctx, after) === 0) return doc.merge(ctx, after);
