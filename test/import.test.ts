@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { initSync } from "@rhwp/core";
 import { strToU8, zipSync } from "fflate";
 import { buildDocument, buildInSteps, insertModel } from "../src/convert/build.ts";
@@ -192,10 +192,14 @@ describe("what the engine has no direct way for", () => {
   });
   it("converts in steps that can be stopped", async () => {
     const model = fromText(Array.from({ length: 800 }, (_, index) => `${index}번째 줄`).join("\n")), parts: number[] = [];
+    // Progress is told every 60 ms. With a clock of its own, the test does not depend on the speed of the computer.
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 61));
     const whole = await buildInSteps(model, "", (part) => parts.push(part), () => false);
     expect(whole!.raw.getParagraphCount(0)).toBe(800);
     expect(parts.length).toBeGreaterThan(1);
     expect(parts).toEqual([...parts].sort((a, b) => a - b));
     expect(await buildInSteps(model, "", () => {}, () => true)).toBeNull();
+    clock.mockRestore();
   });
 });
