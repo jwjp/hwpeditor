@@ -1,10 +1,11 @@
 import type { Editor } from "../editor/editor.ts";
 import type { PageView } from "../editor/view.ts";
-import { done, pathOf } from "../engine/doc.ts";
+import { findContents, writeContents } from "../engine/contents.ts";
+import { done, OBJECT, pathOf } from "../engine/doc.ts";
 import type { ObjectRef, Pos } from "../engine/types.ts";
 import { L } from "../i18n.ts";
 import { HU_PER_PX, clamp, colorToHex, h, hexToColor, length, mmToHu } from "../util.ts";
-import { check, closePopover, colorButton, dialog, field, home, numberInput, segments, textInput, toast } from "./kit.ts";
+import { check, choice, closePopover, colorButton, dialog, field, home, numberInput, segments, textInput, toast } from "./kit.ts";
 
 const J = JSON.stringify;
 const inFlow = (pos: Pos) => pos.ctx.t === "body" || pos.ctx.t === "cell";
@@ -345,6 +346,63 @@ export async function tableFormula(editor: Editor) {
   editor.change(L("계산식", "Formula"), () => {
     const result = done(editor.doc.raw.evaluateTableFormulaEx(J({ sectionIdx: table.sec, parentParaIdx: table.para, controlIdx: table.path[0].controlIndex, targetRow: cell.row, targetCol: cell.col, formula: formula.value, writeResult: true })));
     return result;
+  });
+}
+
+const CAPTION_CELL = 65534;
+/** The caption of a table or a picture, with a number that the engine counts. */
+export async function editCaption(editor: Editor) {
+  const { doc, object } = editor, { raw } = doc;
+  const picture = object?.type === "image" ? object : null, table = picture ? null : editor.table;
+  if (!picture && !table) return;
+  if (picture?.path.length) return toast(L("표 안의 그림에는 캡션을 달 수 없습니다", "Pictures in tables cannot have a caption"));
+  const { sec, para } = picture ?? table!;
+  const path = table ? table.path.map((step, index) => (index === table.path.length - 1 ? { ...step, cellIndex: CAPTION_CELL, cellParaIndex: 0 } : step)) : [{ controlIndex: picture!.ctl, cellIndex: 0, cellParaIndex: 0 }];
+  const ctx = { t: "cell", sec, para, path } as const;
+  const props = JSON.parse(table ? raw.getTablePropertiesByPath(sec, para, J(table.path)) : raw.getPictureProperties(sec, para, picture!.ctl)) as { hasCaption?: boolean };
+  // The number stands in the place of the second space: "표  " and then the text.
+  const lead = () => length(/^.{0,12}? {2}/.exec(doc.chars(ctx, 0).join(""))?.[0] ?? "");
+  const old = props.hasCaption ? doc.chars(ctx, 0).slice(lead()).filter((char) => char !== OBJECT).join("").trim() : "";
+  const text = textInput(old, { placeholder: L("예: 분기별 매출", "For example: sales by quarter") });
+  let top = !!table;
+  const place = segments<boolean>(top, [[true, L("위", "Above"), L("개체 위", "Above the object")], [false, L("아래", "Below"), L("개체 아래", "Below the object")]], (value) => { top = value; });
+  const remove = props.hasCaption && check(L("캡션 지우기", "Remove the caption"), false);
+  const name = L("캡션", "Caption");
+  if (!(await dialog({ title: name, ok: L("확인", "OK"), body: h("div", {}, field(L("설명", "Text"), text, L("‘표 1’, ‘그림 1’처럼 번호가 앞에 저절로 붙습니다.", "A number such as “표 1” is put in front by itself.")), h("div", { class: "field" }, h("span", {}, L("자리", "Place")), place), remove) }))) return;
+  const gone = !!remove && remove.querySelector("input")!.checked;
+  editor.change(name, () => {
+    done(table ? raw.setTablePropertiesByPath(sec, para, J(table.path), J(gone ? { hasCaption: false } : { hasCaption: true, captionDirection: top ? 2 : 3 }))
+      : raw.setPictureProperties(sec, para, picture!.ctl, J(gone ? { hasCaption: false } : { hasCaption: true, captionDirection: top ? "Top" : "Bottom" })));
+    if (gone) return;
+    const from = lead();
+    doc.remove({ ctx, a: { p: 0, o: from }, b: { p: 0, o: doc.paraLength(ctx, 0) } });
+    if (text.value.trim()) doc.insert({ ctx, p: 0, o: from }, ` ${text.value.trim()}`);
+  });
+  if (picture) editor.selectObject(picture);
+}
+
+/** Makes the table of contents, or brings the one in the document up to date. */
+export async function insertContents(editor: Editor) {
+  const { doc } = editor;
+  const label = L("차례 만들기", "Table of contents");
+  const headings = doc.outline().filter(({ title }) => title.trim());
+  if (!headings.length) return void dialog({ title: label, cancel: null, body: h("p", {}, L("제목이 없습니다. 도구 모음의 스타일에서 제목마다 ‘개요 1’, ‘개요 2’를 고른 뒤 다시 만들어 주세요.", "There are no headings. Give them the styles “개요 1”, “개요 2” in the toolbar first.")) });
+  const old = findContents(doc);
+  const title = textInput(old ? doc.raw.getTextRange(old.sec, old.from, 0, doc.raw.getParagraphLength(old.sec, old.from)) : L("차례", "Contents"));
+  const deepest = Math.min(6, Math.max(...headings.map(({ level }) => level)));
+  let levels = Math.min(3, deepest);
+  const count = h("p", { class: "hint", role: "status" });
+  const show = () => { const number = headings.filter(({ level }) => level <= levels).length; count.textContent = L(`제목 ${number}개가 들어갑니다.`, `${number} heading(s) will be listed.`); };
+  show();
+  const pick = choice(levels, Array.from({ length: deepest }, (_, index): [number, string] => [index + 1, L(`개요 ${index + 1}까지`, `Up to level ${index + 1}`)]), (value) => { levels = Number(value); show(); }, L("수준", "Levels"));
+  const page = old ? null : check(L("차례 다음에 쪽 나누기", "Start a new page after it"), true);
+  let front = true;
+  const place = !old && h("div", { class: "field" }, h("span", {}, L("자리", "Place")), segments<boolean>(front, [[true, L("문서 맨 앞", "Start of the document"), L("문서의 첫 문단 앞", "In front of the first paragraph")], [false, L("커서 앞", "At the caret"), L("커서가 있는 문단 앞", "In front of the paragraph with the caret")]], (value) => { front = value; }));
+  const hint = old ? L("문서에 있는 차례를 지금 제목과 쪽 번호로 바꿉니다.", "The contents in the document are brought up to date.") : L("제목이나 쪽이 바뀌면 이 명령을 다시 실행하세요. 차례가 새로 고쳐집니다.", "Run this again after headings or pages change, and the contents are brought up to date.");
+  if (!(await dialog({ title: label, ok: old ? L("새로 고치기", "Update") : L("만들기", "Create"), body: h("div", {}, field(L("제목", "Title"), title), h("div", { class: "field" }, h("span", {}, L("수준", "Levels")), pick), place, page, count, h("p", { class: "hint" }, hint)) }))) return;
+  editor.change(label, () => {
+    const end = writeContents(doc, front ? { ctx: { t: "body", sec: 0 }, p: 0, o: 0 } : editor.caret, { title: title.value.trim() || L("차례", "Contents"), levels, newPage: !!page?.querySelector("input")!.checked });
+    if (end) editor.select(old ? { ctx: { t: "body", sec: old.sec }, p: old.from, o: 0 } : end);
   });
 }
 

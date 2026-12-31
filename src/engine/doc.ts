@@ -1,6 +1,6 @@
 import type { HwpDocument } from "@rhwp/core";
 import { length } from "../util.ts";
-import type { Cell, CellBlock, CaretRect, CharProps, Ctx, Field, Hit, HitTest, Memo, ObjectRef, PageInfo, ParaProps, Pos, Range, Rect, Step, Style, TableRef } from "./types.ts";
+import type { Cell, CellBlock, CaretRect, CharProps, Ctx, Field, Heading, Hit, HitTest, Memo, ObjectRef, PageInfo, ParaProps, Pos, Range, Rect, Step, Style, TableRef } from "./types.ts";
 
 const J = JSON.stringify;
 const parse = <T>(json: string): T => JSON.parse(json) as T;
@@ -408,6 +408,24 @@ export class Doc {
     // A paragraph that was in a list before keeps "no numbering" of its own, which hides that of the heading.
     const level = /^(?:개요|Outline) (\d+)$/.exec(this.styles().find((style) => style.id === id)?.name ?? "")?.[1];
     if (level && this.paraProps(ctx, p).headType !== "Outline") this.formatPara(ctx, p, { headType: "Outline", numberingId: 0, paraLevel: Number(level) - 1 });
+  }
+
+  /** Headings in the body and in tables. The engine leaves out those whose level shows no number. */
+  outline(): Heading[] {
+    const found = parse<{ outline: Heading[] }>(this.raw.getOutlineNavigation()).outline.map((one) => ({ ...one, number: one.number.trim() }));
+    const known = new Set(found.filter(({ cellPath }) => !cellPath?.length).map(({ section, paragraph }) => `${section}:${paragraph}`));
+    const more: Heading[] = [];
+    for (let section = 0; section < this.sectionCount; section++) {
+      for (let paragraph = 0; paragraph < this.raw.getParagraphCount(section); paragraph++) {
+        if (known.has(`${section}:${paragraph}`)) continue;
+        const { headType, paraLevel = 0 } = this.paraProps({ t: "body", sec: section }, paragraph);
+        if (headType !== "Outline") continue;
+        const title = this.raw.getTextRange(section, paragraph, 0, this.raw.getParagraphLength(section, paragraph));
+        const page = parse<{ page?: number }>(this.raw.getPageOfPosition(section, paragraph)).page ?? 0;
+        more.push({ level: paraLevel + 1, number: "", title, page: page + 1, section, paragraph });
+      }
+    }
+    return more.length ? [...found, ...more].sort((a, b) => a.section - b.section || a.paragraph - b.paragraph) : found;
   }
 
   /** A numbering for lists. The first one belongs to the headings, and both would count on from each other. */

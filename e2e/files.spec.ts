@@ -127,7 +127,7 @@ test("keeps unsaved work of a protected document, locked", async ({ app, page })
 test("refuses files that are not documents", async ({ app, page }) => {
   await app.start();
   await app.open("x.hwp", Buffer.from("not a document"));
-  await expect(page.locator(".toast.error")).toContainText("한글 문서가 아닙니다");
+  await expect(page.locator(".toast.error")).toContainText("열 수 없는 파일입니다");
 });
 
 test("prints pages as text", async ({ app, page }) => {

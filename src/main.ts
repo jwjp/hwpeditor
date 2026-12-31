@@ -3,6 +3,7 @@ import { Editor } from "./editor/editor.ts";
 import { PageView } from "./editor/view.ts";
 import { startEngine } from "./engine/engine.ts";
 import { L } from "./i18n.ts";
+import { offerMarkdown } from "./ui/tools.ts";
 import { droppedFile, installUpdate, isDesktop, onClose, prepareUpdate, showState, startDesktop, startupFile } from "./io/desktop.ts";
 import { Files, baseName } from "./io/files.ts";
 import { dropDraft } from "./io/store.ts";
@@ -68,7 +69,7 @@ const menubar = h("div", { class: "menubar", role: "menubar" }, ...commands.menu
 const round = (id: string) => { const { label, icon: face, run, keys } = commands.get(id); return h("button", { type: "button", class: "tool", title: keys ? `${label} (${keyLabel(keys)})` : label, "aria-label": label, onclick: run }, icon(face!)); };
 const saveButton = h("span", { class: "split" },
   h("button", { type: "button", class: "button primary", onclick: () => void files.save() }, icon("save", 18), h("span", {}, L("저장", "Save"))),
-  h("button", { type: "button", class: "button primary", "aria-label": L("다른 형식으로 저장", "Save in another format"), onclick: (event: Event) => openMenu(event.currentTarget as HTMLElement, ["save-hwpx", "save-hwp", "export-docx", "export-md", "-", "print", "password"].map(commands.entry)) }, icon("down", 12)));
+  h("button", { type: "button", class: "button primary", "aria-label": L("다른 형식으로 저장", "Save in another format"), onclick: (event: Event) => openMenu(event.currentTarget as HTMLElement, ["save-hwpx", "save-hwp", "export-docx", "export-md", "export-png", "-", "print", "password"].map(commands.entry)) }, icon("down", 12)));
 const top = h("header", { class: "top" },
   h("button", { type: "button", class: "brand", "aria-label": L("한펜 첫 화면", "Hanpen start page"), onclick: () => showHome() }, seal(30)),
   h("div", { class: "titles" }, h("div", { class: "title-row" }, nameInput, badge, state), menubar),
@@ -156,6 +157,7 @@ view.onOpenObject = (object) => { if (object.type === "equation") void dialogs.e
 view.onKey = commands.onKey;
 let told = 0;
 editor.onReadOnly = () => { if (Date.now() - told > 4000) { told = Date.now(); toast(L("배포용 문서라서 고칠 수 없습니다", "This document is locked, so it cannot be changed")); } };
+editor.onMarkdown = (text, isLast) => offerMarkdown(editor, text, isLast);
 editor.onError = (error) => {
   console.error(error);
   if (error instanceof WebAssembly.RuntimeError || /unreachable|recursive use/.test(String(error))) {

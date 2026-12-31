@@ -8,17 +8,19 @@ HWP and HWPX are the formats of Hangul, the word processor used across Korean sc
 
 ## What it does
 
-- **Files**: opens HWP, HWPX and HML, saves HWP and HWPX, with or without a password. It can also turn a PDF into an editable document.
+- **Files**: opens HWP, HWPX and HML, saves HWP and HWPX, with or without a password. It can also turn Word (DOCX), PDF, Markdown and text files into Hangul documents.
 - **Text and paragraphs**: fonts, sizes, character width and spacing, emphasis marks, line spacing, margins, borders, lists, styles, copying formats
-- **Tables**: adding rows and columns, merging and splitting cells, resizing by dragging, borders and fills, formulas
+- **Tables**: adding rows and columns, merging and splitting cells, turning text into a table, swapping rows and columns, resizing by dragging, borders and fills, formulas
 - **Inserts**: pictures, shapes, text boxes, equations, links, footnotes and endnotes, headers and footers, comments, bookmarks, symbols, ruby text
+- **Pasting**: web pages and answers of ChatGPT or Claude keep their headings, lists, tables and formulas, and Markdown becomes formatting.
+- **Long documents**: a table of contents from the headings, captions for tables and pictures, inserting other documents
 - **Pages**: paper, margins, columns, page numbers, page borders, sections
 - **Forms**: fill in all fields in one place, or paste a table from a spreadsheet to make one document per row
 - **PDF**: save as PDF from the print window. The text stays searchable.
 - **Spelling**: finds and corrects misspelled Korean words, also on your device.
 - **Hiding personal data**: finds resident numbers, phone numbers, e-mail addresses, card numbers and more, and replaces them with `*`, including notes, headers, comments and the preview inside the file.
 - **Comparing**: shows the changed paragraphs and words of two documents side by side.
-- **Other formats**: saves as Word (DOCX) and Markdown, with equations as LaTeX.
+- **Other formats**: saves as Word (DOCX), Markdown with equations as LaTeX, and pictures (PNG).
 - **Recovery**: work that was not saved can be continued on the next visit.
 
 Press `Ctrl+Shift+P` to find any command by name.
@@ -35,6 +37,8 @@ Download the `-setup.exe` file from the [latest release](https://github.com/jwjp
 - The spelling check looks at single words, not at spacing or meaning, and may doubt names and technical terms.
 - Names, addresses and text in pictures are not found as personal data. Check the document again before you publish it.
 - Shapes without text are left out of Word files, and the layout can differ.
+- From Word files, pictures in headers and shapes without text are left out, and text in shapes becomes a framed table. Word files with a password and the old DOC format cannot be opened.
+- Pictures on the web are not downloaded when text is pasted.
 - Change tracking, macros and working together on one document are not supported.
 - On the web, the editing engine, about 30 MB, is downloaded once.
 

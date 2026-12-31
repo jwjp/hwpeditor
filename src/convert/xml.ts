@@ -1,8 +1,9 @@
 export interface Node { tag: string; attrs: Record<string, string>; children: (Node | string)[] }
 
-const NAMED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-const decode = (text: string) => text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, name: string) =>
-  name[0] === "#" ? String.fromCodePoint(name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1))) : NAMED[name] ?? all);
+const NAMED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: "\u00a0", copy: "©", reg: "®", trade: "™", hellip: "…", mdash: "—", ndash: "–", middot: "·", bull: "•", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", times: "×", rarr: "→", larr: "←" };
+const character = (code: number) => (code <= 0x10ffff ? String.fromCodePoint(code) : "");
+export const decode = (text: string) => text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, name: string) =>
+  name[0] === "#" ? character(name[1].toLowerCase() === "x" ? parseInt(name.slice(2), 16) : Number(name.slice(1))) : NAMED[name] ?? all);
 /** Characters that XML cannot hold are left out. */
 export const encode = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "").replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 

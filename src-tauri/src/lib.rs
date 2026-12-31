@@ -21,7 +21,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_KNOWN: usize = 100;
-const READABLE: &[&str] = &["hwp", "hwpx", "hml", "hwt", "hwtx", "pdf"];
+const READABLE: &[&str] = &[
+    "hwp", "hwpx", "hml", "hwt", "hwtx", "pdf", "docx", "md", "markdown", "txt",
+];
 const WRITABLE: &[&str] = &["hwp", "hwpx"];
 
 /// Files that the user has chosen, now or earlier. The page only sees tokens,
@@ -391,13 +393,15 @@ mod tests {
 
     #[test]
     fn only_documents_are_opened_and_written() {
-        for name in ["공문.HWP", "C:\\a\\b.v2.HwpX", "c.pdf"] {
+        for name in ["공문.HWP", "C:\\a\\b.v2.HwpX", "c.pdf", "d.DOCX", "e.md"] {
             assert!(has_extension(Path::new(name), READABLE), "{name}");
         }
         for name in ["a.exe", "hwp", "a.hwp.lnk", "a.", ""] {
             assert!(!has_extension(Path::new(name), READABLE), "{name}");
         }
-        assert!(!has_extension(Path::new("a.pdf"), WRITABLE));
+        for name in ["a.pdf", "a.docx", "a.md", "a.txt"] {
+            assert!(!has_extension(Path::new(name), WRITABLE), "{name}");
+        }
     }
 
     #[test]
