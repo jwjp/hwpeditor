@@ -59,7 +59,7 @@ export class Home {
           h("div", { class: "hero-actions" },
             h("button", { type: "button", class: "button primary large", onclick: () => void this.files.pick() }, icon("open"), L("문서 열기", "Open a document")),
             h("button", { type: "button", class: "button large", onclick: () => this.create(templates[0]) }, icon("plus"), L("새 문서", "New document"))),
-          h("small", {}, L("파일을 이 화면에 끌어다 놓아도 됩니다. HWP, HWPX, HML, DOCX, XLSX, CSV, PDF, MD, TXT", "You can also drop a file anywhere. HWP, HWPX, HML, DOCX, XLSX, CSV, PDF, MD, TXT"))),
+          h("small", {}, L("파일을 이 화면에 끌어다 놓아도 됩니다. HWP, HWPX, HML, DOCX, XLSX, XLS, CSV, PDF, MD, TXT", "You can also drop a file anywhere. HWP, HWPX, HML, DOCX, XLSX, XLS, CSV, PDF, MD, TXT"))),
       ),
       list,
       h("section", { class: "shelf" }, h("h2", {}, L("서식으로 시작하기", "Start from a template")),

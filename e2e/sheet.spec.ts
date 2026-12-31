@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { strFromU8, unzipSync } from "fflate";
+import { locked, people } from "../test/locked.ts";
 import { workbook } from "../test/workbook.ts";
 import { violationsOf } from "./axe.ts";
 import { expect, test, type App } from "./app.ts";
@@ -49,9 +52,40 @@ test("opens workbooks and CSV files as new documents", async ({ app, page }) => 
   await press(app, "버리고 계속");
   await press(app, "가져오기");
   await expect.poll(() => cells(app)).toEqual(["이름", "점수", "가", "10"]);
-  await app.open("옛것.xls", Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.from("Workbook", "utf16le")]));
+  await app.open("옛것.xls", people("biff8"));
   await press(app, "버리고 계속");
-  await expect(page.locator(".toasts")).toContainText("XLSX로 저장");
+  await page.locator("dialog").getByLabel("시트").selectOption({ label: "명단" });
+  await press(app, "가져오기");
+  await expect.poll(async () => (await cells(app)).slice(0, 9)).toEqual(["수료자 명단", "", "", "", "", "번호", "이름", "수료일", "점수"]);
+});
+
+test("opens a protected workbook, and makes a document of every row", async ({ app, page }) => {
+  await app.start();
+  await app.open("명단.xlsx", locked(people("xlsx"), "비밀1"));
+  await page.locator("dialog").getByLabel("암호").fill("아님");
+  await press(app, "열기");
+  await expect(page.locator("dialog .error")).toBeVisible();
+  await page.locator("dialog").getByLabel("암호").fill("비밀1");
+  await press(app, "열기");
+  await expect(page.locator("dialog")).toContainText("표로 가져오기");
+  await press(app, "취소");
+  await page.locator(".ime").focus();
+  await app.menu("넣기", "누름틀");
+  await page.getByLabel("필드 이름").fill("이름");
+  await page.getByRole("button", { name: "넣기", exact: true }).last().click();
+  await page.locator('.rail [data-panel="form"]').click();
+  await page.getByRole("button", { name: "여러 벌 만들기" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "엑셀, CSV 파일 고르기" }).click();
+  await (await chooser).setFiles({ name: "명단.xls", mimeType: "", buffer: people("biff8") });
+  await expect(page.locator("dialog").getByRole("status")).toContainText("문서 3개를 만듭니다");
+  expect(await violationsOf(page)).toEqual([]);
+  const waiting = page.waitForEvent("download");
+  await press(app, "만들기");
+  const files = unzipSync(readFileSync(await (await waiting).path()));
+  expect(Object.keys(files).map((name) => name.replace(/^(\d+) .* - /, "$1 "))).toEqual(["001 1.hwpx", "002 2.hwpx", "003 3.hwpx"]);
+  expect(Object.values(files).map((file) => /김하나|이두리|박세찬/.exec(strFromU8(unzipSync(file)["Contents/section0.xml"]))?.[0])).toEqual(["김하나", "이두리", "박세찬"]);
+  expect(await app.read((editor) => [editor.working, editor.doc.fields()[0].value])).toEqual([false, ""]);
 });
 
 const TABLE = "# 고객\n\n| 분기 | 신규 | 해지 |\n|---|---|---|\n| 1분기 | 120 | 30 |\n| 2분기 | 150 | 42 |\n";

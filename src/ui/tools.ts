@@ -1,11 +1,11 @@
 import type { Editor } from "../editor/editor.ts";
-import { done, type Doc } from "../engine/doc.ts";
-import type { TableRef } from "../engine/types.ts";
+import { done, OBJECT, type Doc } from "../engine/doc.ts";
+import type { Ctx, TableRef } from "../engine/types.ts";
 import { asideOf, GRID, linesOf, makePara, makeSection, makeText, readModel, type Model } from "../convert/model.ts";
 import { L, lang } from "../i18n.ts";
 import { insertModel, roomInPoints } from "../convert/build.ts";
 import { caption, chartData, drawChart, likeness, misfit, readCaption, type ChartData, type Form, type Recipe } from "../io/chart.ts";
-import { checkOfficial, type Finding, type Rule } from "../io/official.ts";
+import { checkCell, checkOfficial, type Finding, type Rule } from "../io/official.ts";
 import { compareLines, type Part, type Row } from "../io/diff.ts";
 import { ACCEPT, SHEETS, baseName, readMarkdown, type Files } from "../io/files.ts";
 import { parseRows, safeName } from "../io/merge.ts";
@@ -272,26 +272,38 @@ export async function redrawChart(editor: Editor) {
 
 // Official documents
 
-const RULES: Record<Rule, string> = { item: L("항목 기호", "Item signs"), date: L("날짜", "Dates"), time: L("시각", "Times"), end: L("끝 표시", "End mark") };
+const RULES: Record<Rule, string> = { item: L("항목 기호", "Item signs"), date: L("날짜", "Dates"), time: L("시각", "Times"), attach: L("붙임 표기", "Attachments"), end: L("끝 표시", "End mark") };
 export async function officialCheck(editor: Editor) {
   editor.settle();
-  const { doc } = editor, jobs: (Finding & { sec: number })[] = [];
+  const { doc } = editor, jobs: (Finding & { ctx: Ctx })[] = [];
   for (let sec = 0; sec < doc.sectionCount; sec++) {
     const lines = Array.from({ length: doc.raw.getParagraphCount(sec) }, (_, p) => doc.raw.getTextRange(sec, p, 0, doc.raw.getParagraphLength(sec, p)));
     // Only the end of the last section is the end of the document.
-    jobs.push(...checkOfficial(lines).filter(({ rule }) => rule !== "end" || sec === doc.sectionCount - 1).map((one) => ({ ...one, sec })));
+    jobs.push(...checkOfficial(lines).filter(({ rule }) => rule !== "end" || sec === doc.sectionCount - 1).map((one) => ({ ...one, ctx: { t: "body", sec } as const })));
   }
-  const limits = L("본문의 글만 봅니다. 표 안의 글과 자동 번호, 띄어쓰기는 확인하지 않습니다. 기준은 「행정업무의 운영 및 혁신에 관한 규정」과 그 시행규칙입니다.", "Only the main text is checked, not tables, automatic numbers or spacing. The rules are those of the Korean regulation on administrative work.");
+  // A table that goes on over several pages is found on each of them.
+  const seen = new Set<string>();
+  for (let page = 0; page < doc.pageCount; page++) for (const object of doc.objects(page)) {
+    const table = object.type === "table" ? doc.tableOf(object) : null, key = table && JSON.stringify([table.sec, table.para, table.path]);
+    if (!table || !key || seen.has(key)) continue;
+    seen.add(key);
+    for (const cell of new Set(doc.cells(table).map(({ cellIdx }) => cellIdx))) {
+      const ctx = doc.cellCtx(table, cell), lines = Array.from({ length: doc.paraCount(ctx) }, (_, p) => doc.chars(ctx, p).filter((char) => char !== OBJECT).join(""));
+      jobs.push(...checkCell(lines).map((one) => ({ ...one, ctx })));
+    }
+  }
+  const limits = L("표 안에서는 날짜와 시각만 봅니다. 자동 번호와 띄어쓰기는 확인하지 않습니다. 기준은 「행정업무의 운영 및 혁신에 관한 규정」과 그 시행규칙입니다.", "In tables, only dates and times are checked. Automatic numbers and spacing are not. The rules are those of the Korean regulation on administrative work.");
   if (!jobs.length) return void dialog({ title: L("공문서 점검", "Check official document"), cancel: null, body: h("div", {}, h("p", {}, L("고칠 곳을 찾지 못했습니다.", "Nothing to correct was found.")), h("p", { class: "hint" }, limits)) });
   const chosen = new Set(jobs.filter(({ fix }) => fix !== undefined));
   const go = (event: Event, job: (typeof jobs)[number]) => {
     (event.currentTarget as HTMLElement).closest("dialog")!.close();
-    const ctx = { t: "body", sec: job.sec } as const;
+    const { ctx } = job;
     editor.select({ ctx, p: job.p, o: doc.fromText(ctx, job.p, job.to) }, { ctx, p: job.p, o: doc.fromText(ctx, job.p, job.from) });
   };
   const shown = (text: string) => text.replace(/^ +$/, (gap) => L(`빈칸 ${gap.length}개`, `${gap.length} space(s)`)).trim().slice(0, 40);
   const row = (job: (typeof jobs)[number]) => {
     const text = job.rule === "end" && job.fix !== undefined && !job.old.trim() ? L("글 끝에 ‘  끝.’ 넣기", "Add “  끝.” at the end")
+      : job.rule === "attach" ? job.fix === undefined ? L(`${shown(job.old)}: ‘1부’처럼 수량을 쓰세요.`, `${shown(job.old)}: add how many there are, such as “1부”.`) : L("‘붙임’ 뒤를 두 칸 띄우기", "Two spaces after “붙임”")
       : job.fix === undefined ? L("‘끝.’ 표시가 없습니다. 본문이 끝나는 곳에 두 칸을 띄우고 ‘끝.’을 쓰세요.", "The end mark is missing. Write “끝.” after two spaces where the text ends.") : job.rule === "end" ? L("‘끝.’ 앞을 두 칸 띄우고 마침표 찍기", "Two spaces before “끝.” and a period after it") : `${shown(job.old)} → ${job.fix}`;
     return h("div", { class: "official-row" }, job.fix === undefined ? h("span", {}, text) : check(text, true, (on) => { if (on) chosen.add(job); else chosen.delete(job); }),
       h("button", { type: "button", class: "round", "aria-label": L("문서에서 보기", "Show in the document"), title: L("문서에서 보기", "Show in the document"), onclick: (event: Event) => go(event, job) }, icon("search", 14)));
@@ -302,8 +314,8 @@ export async function officialCheck(editor: Editor) {
   if (!ok || !chosen.size || editor.doc !== doc) return;
   editor.change(L("공문서 고치기", "Correct official document"), () => {
     // From the end on, so that the places of the earlier ones stay the same.
-    for (const { sec, p, from, to, fix } of [...chosen].sort((a, b) => b.sec - a.sec || b.p - a.p || b.from - a.from)) {
-      const ctx = { t: "body", sec } as const, a = doc.fromText(ctx, p, from), b = to > from ? doc.fromText(ctx, p, to - 1) + 1 : doc.paraLength(ctx, p);
+    for (const { ctx, p, from, to, fix } of [...chosen].sort((a, b) => b.p - a.p || b.from - a.from)) {
+      const a = doc.fromText(ctx, p, from), b = to > from ? doc.fromText(ctx, p, to - 1) + 1 : doc.paraLength(ctx, p);
       // New text takes the look of what stands before it, which is the old text.
       doc.insert({ ctx, p, o: b }, fix!);
       if (to > from) doc.remove({ ctx, a: { p, o: a }, b: { p, o: b } });

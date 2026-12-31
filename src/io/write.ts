@@ -1,5 +1,6 @@
 import { HwpDocument } from "@rhwp/core";
 import { cleanHwpx } from "./hwpx.ts";
+import { mendHwp, mendHwpx } from "./mend.ts";
 import { refreshPreview, type Preview } from "./preview.ts";
 
 export type Format = "hwp" | "hwpx";
@@ -65,7 +66,12 @@ function writePages(raw: HwpDocument, format: Format, password: string | undefin
     }
   } catch (error) { console.warn(error); }
   if (!password) return { ...direct, bytes: best };
-  return { ...direct, bytes: clean || format === "hwpx" ? throughCopy(clean, password).bytes : exportWith(raw, format, password).bytes };
+  if (clean || format === "hwpx") return { ...direct, bytes: throughCopy(clean, password).bytes };
+  // Records cannot be completed behind a password, but the engine keeps those that it has read.
+  const whole = mendHwp(direct.bytes);
+  if (whole === direct.bytes) return { ...direct, bytes: exportWith(raw, format, password).bytes };
+  const copy = new HwpDocument(whole);
+  try { return { ...direct, bytes: exportWith(copy, format, password).bytes }; } finally { copy.free(); }
 }
 
 export function plainText(raw: HwpDocument): string {
@@ -77,5 +83,6 @@ export function plainText(raw: HwpDocument): string {
 export function writeDocument(raw: HwpDocument, format: Format, password?: string, image: Uint8Array | null = null): Written {
   const preview = password ? { text: "", image: null } : { text: plainText(raw), image };
   const { bytes, losses } = writePages(raw, format, password, preview);
-  return { bytes: format === "hwpx" && password ? bytes : refreshPreview(bytes, format, preview), losses };
+  if (password) return { bytes: format === "hwpx" ? bytes : refreshPreview(bytes, format, preview), losses };
+  return { bytes: refreshPreview(format === "hwp" ? mendHwp(bytes) : mendHwpx(bytes), format, preview), losses };
 }

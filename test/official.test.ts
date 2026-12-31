@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chartData, misfit, numberOf, ticks } from "../src/io/chart.ts";
-import { checkOfficial } from "../src/io/official.ts";
+import { checkCell, checkOfficial } from "../src/io/official.ts";
 
 const fixes = (...lines: string[]) => checkOfficial([...lines, "부탁드립니다.  끝."]).map(({ rule, p, old, fix }) => [rule, p, old, fix]);
 describe("official documents", () => {
@@ -27,6 +27,20 @@ describe("official documents", () => {
     expect(end("알립니다.  끝")).toEqual([["end", 0, 5, 8, "  끝."]]);
     expect(end("알립니다.", "붙임  1. 계획 1부.", "      2. 명단 1부.", "", "총무과장")).toEqual([["end", 2, 15, 15, "  끝."]]);
     expect(end("알립니다.")).toEqual([["end", 0, 0, 5, undefined]]);
+  });
+});
+
+describe("attachments and cells", () => {
+  const found = (...lines: string[]) => fixes(...lines).filter(([rule]) => rule === "attach");
+  it("wants two spaces and an amount", () => {
+    expect(found("붙임  계획서 1부.")).toEqual([]);
+    expect(found("붙임  1. 계획서 1부.", "      2. 명단 2부.")).toEqual([]);
+    expect(found("붙임: 계획서 1부.")).toEqual([["attach", 0, ": ", "  "]]);
+    expect(found("붙임 1. 계획서 1부.", "     2. 참석자 명단")).toEqual([["attach", 0, " ", "  "], ["attach", 1, "2. 참석자 명단", undefined]]);
+    expect(found("붙임 문서를 참고하여 주시기 바랍니다.", "붙임\t계획서 1부.", "붙임과 같이")).toEqual([]);
+  });
+  it("checks only dates and times in a cell", () => {
+    expect(checkCell(["3. 셋째", "2026-01-06 오후 2시"]).map(({ rule, fix }) => [rule, fix])).toEqual([["date", "2026. 1. 6."], ["time", "14:00"]]);
   });
 });
 

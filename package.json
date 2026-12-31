@@ -1,6 +1,6 @@
 {
   "name": "hwpeditor",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "한펜 (Hanpen): edit HWP and HWPX documents in the browser, without uploading them",
   "license": "MIT",
@@ -32,6 +32,8 @@
     "@fontsource/nanum-myeongjo": "^6.0.1",
     "@fontsource/noto-sans-kr": "^6.0.1",
     "@fontsource/noto-serif-kr": "^6.0.1",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
     "@playwright/test": "^1.66.1",
     "@rhwp/core": "^0.9.3",
     "@tauri-apps/cli": "^2.13.1",

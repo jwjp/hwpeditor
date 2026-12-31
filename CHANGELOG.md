@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (2026-12-31)
+
+- 저장한 파일을 한/글이 쓰는 형태에 더 가깝게 맞췄습니다. 글머리표가 있는 HWP와 타원이 있는 HWPX를 일부 프로그램이 열지 못하던 문제를 고쳤습니다. 이전 버전에서 저장한 파일은 한펜에서 열어 다시 저장하면 됩니다. Saved files are closer to what Hangul writes. Some programs could not open HWP files with bullets and HWPX files with ellipses. To fix files from earlier versions, open them in Hanpen and save them again.
+- 옛 엑셀 형식(XLS, XLSB)과 암호가 걸린 엑셀, 워드 문서를 엽니다. The older Excel formats (XLS, XLSB) and Excel and Word files with a password can be opened.
+- "여러 벌 만들기"에서 엑셀이나 CSV 파일을 바로 고를 수 있고, 양식에 맞는 빈 표를 받을 수 있습니다. 양식에 없는 칸이 표에 있으면 멈추던 문제도 고쳤습니다. An Excel or CSV file can be chosen for making one document per row, and an empty table for the form can be downloaded. Columns that the form does not have no longer stop it.
+- 공문서 점검이 표 안의 날짜와 시각, 붙임 표기도 봅니다. The check for official documents also covers dates and times in tables, and the list of attachments.
+- 아주 긴 문서를 고칠 때 메모리를 덜 씁니다. 400쪽이 넘으면 되돌릴 수 있는 횟수가 줄어듭니다. Editing very long documents takes less memory. Above 400 pages, fewer steps can be undone.
+
 ## 0.5.0 (2026-12-31)
 
 - 엑셀(XLSX)과 CSV의 표를 가져옵니다. 시트와 범위를 골라 새 문서로 열거나 쓰던 문서에 넣습니다. 합친 셀, 숫자와 날짜 형식, 색, 테두리를 옮기고, 깔끔한 표로 바꿔 넣을 수도 있습니다. Tables from Excel (XLSX) and CSV files. Choose a sheet and a range, and open it as a new document or add it to an open one, with merged cells, number and date formats, colours and lines, or as a plain table.

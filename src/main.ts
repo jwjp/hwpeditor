@@ -185,6 +185,7 @@ files.progress = (part, text, stop) => {
   progress.querySelector("p")!.textContent = text ?? L("편집 엔진을 준비하는 중 (처음 한 번)", "Getting the editor ready (first time only)");
   progress.querySelector("i")!.style.width = `${part * 100}%`;
 };
+panels.progress = files.progress;
 files.onOpened = () => {
   app.classList.remove("at-home");
   readOnlyNote.hidden = !editor.readOnly;

@@ -11,7 +11,9 @@ import { clamp, length } from "../util.ts";
 const J = JSON.stringify;
 const NONE = 0xffffffff;
 /** The engine keeps 100 snapshots and drops older ones by itself. */
-const UNDO_LIMIT = 48;
+const UNDO_LIMIT = 48, UNDO_LEAST = 12;
+/** Each step keeps all text and tables, some 20 KB a page, so long documents get fewer steps. This many pages take 400 MB. */
+const UNDO_PAGES = 20_000;
 /** Longer documents would stop for too long while their pages are put in order. */
 const TIDY_PAGES = 40;
 
@@ -166,7 +168,8 @@ export class Editor {
 
   private push(stack: Snapshot[], entry: Snapshot) {
     stack.push(entry);
-    if (stack.length > UNDO_LIMIT) this.doc.raw.discardSnapshot(stack.shift()!.id);
+    const limit = clamp(Math.floor(UNDO_PAGES / Math.max(1, this.doc.pageCount)), UNDO_LEAST, UNDO_LIMIT);
+    while (stack.length > limit) this.doc.raw.discardSnapshot(stack.shift()!.id);
   }
   private dropRedo() {
     this.redoStack.forEach(({ id }) => this.doc.raw.discardSnapshot(id));
