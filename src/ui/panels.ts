@@ -4,8 +4,8 @@ import { done } from "../engine/doc.ts";
 import type { Field, Hit, Memo, Pos } from "../engine/types.ts";
 import { linesOf, readModel } from "../convert/model.ts";
 import { josa, L } from "../i18n.ts";
-import { baseName } from "../io/files.ts";
-import { mergeDocuments, parseRows } from "../io/merge.ts";
+import { baseName, kindOf, SHEETS, unprotected, type Files } from "../io/files.ts";
+import { mergeDocuments, parseRows, writeRows } from "../io/merge.ts";
 import { findDoubts, ownWords, setOwnWords, suggest, wordsOf } from "../spell/spell.ts";
 import { debounce, download, h } from "../util.ts";
 import * as dialogs from "./dialogs.ts";
@@ -22,6 +22,7 @@ export class Panels {
   readonly element = h("aside", { class: "panel", hidden: true });
   readonly rail: HTMLElement;
   current: string | null = null;
+  progress: Files["progress"] = () => {};
   private body = h("div", { class: "panel-body" });
   private editor: Editor;
   private view: PageView;
@@ -332,14 +333,34 @@ export class Panels {
   }
   private async merge(fields: Field[]) {
     const names = [...new Set(fields.map(({ name, guide }) => name || guide).filter(Boolean))];
-    const data = h("textarea", { rows: 8, required: true, spellcheck: false, value: `${names.join("\t")}\n` });
+    const count = h("p", { class: "hint", role: "status" });
+    const data = h("textarea", { rows: 8, required: true, spellcheck: false, value: `${names.join("\t")}\n`, "aria-label": L("데이터", "Data"), oninput: () => tell() });
+    const known = (rows: string[][]) => rows[0]?.map((name) => name.trim()).filter((name) => names.includes(name)) ?? [];
+    const tell = () => {
+      const rows = parseRows(data.value), found = known(rows), missing = names.filter((name) => !found.includes(name));
+      count.textContent = rows.length < 2 ? "" : [L(`문서 ${rows.length - 1}개를 만듭니다.`, `This makes ${rows.length - 1} document(s).`), missing.length && L(`데이터에 없는 필드는 그대로 둡니다: ${missing.join(", ")}`, `Fields without data stay as they are: ${missing.join(", ")}`)].filter(Boolean).join(" ");
+    };
+    const load = async (file: File) => {
+      try {
+        const bytes = await unprotected(new Uint8Array(await file.arrayBuffer()), file.name), kind = bytes && kindOf(bytes, file.name);
+        if (!bytes) return;
+        if (kind !== "xlsx" && kind !== "xls" && kind !== "csv") return void toast(L("엑셀이나 CSV 파일을 골라 주세요", "Choose an Excel or CSV file"), { kind: "error" });
+        const { openBook, recordsOf } = await import("../convert/book.ts"), rows = recordsOf(await openBook(bytes, kind, baseName(file.name)), names);
+        if (!rows) return void toast(L(`이 문서의 필드 이름이 있는 줄을 찾지 못했습니다. 필드 이름: ${names.join(", ")}`, `No row holds the field names of this document: ${names.join(", ")}`), { kind: "error" });
+        data.value = writeRows(rows, "\t");
+        tell();
+      } catch (error) { this.editor.onError(error); }
+    };
+    const input = h("input", { type: "file", accept: SHEETS, hidden: true, "aria-label": L("엑셀, CSV 파일", "Excel or CSV file"), onchange: () => { if (input.files?.[0]) void load(input.files[0]); input.value = ""; } });
     const rows = await dialog({
       title: L("표 데이터로 여러 벌 만들기", "Make one document per row"), wide: true, ok: L("만들기", "Create"),
-      body: h("div", {}, h("p", {}, L("엑셀에서 복사한 표나 CSV를 붙여 넣으세요. 첫 줄은 필드 이름이고, 그 아래 한 줄마다 문서가 하나씩 만들어집니다.", "Paste a table from a spreadsheet, or CSV. The first row holds the field names; every row below makes one document.")), h("div", { class: "chips" }, ...names.map((name) => h("span", {}, name))), data),
+      body: h("div", {}, h("p", {}, L("엑셀 파일을 고르거나, 복사한 표를 붙여 넣으세요. 한 줄마다 문서가 하나씩 만들어집니다. 첫 줄에는 아래의 필드 이름이 있어야 합니다.", "Choose an Excel file, or paste a copied table. Every row makes one document. The first row needs the field names below.")), h("div", { class: "chips" }, ...names.map((name) => h("span", {}, name))),
+        h("div", { class: "actions" }, h("button", { type: "button", class: "button", onclick: () => input.click() }, icon("open", 16), L("엑셀, CSV 파일 고르기", "Choose an Excel or CSV file")),
+          // Excel needs the mark at the start to read Korean.
+          h("button", { type: "button", class: "text", onclick: () => download(`\uFEFF${writeRows([names], ",")}\r\n`, `${baseName(this.editor.name) || L("문서", "Document")} ${L("데이터", "data")}.csv`, "text/csv") }, L("엑셀용 빈 표 받기", "Download an empty table"))), input, data, count),
       read: () => {
         const parsed = parseRows(data.value);
-        const known = parsed[0]?.filter((name) => names.includes(name.trim())) ?? [];
-        if (parsed.length > 1 && known.length) return parsed;
+        if (parsed.length > 1 && known(parsed).length) return parsed;
         toast(parsed.length < 2 ? L("데이터 줄이 없습니다", "There are no rows of data") : L("첫 줄에 이 문서의 필드 이름이 없습니다", "The first row has no field name of this document"), { kind: "error" });
         return undefined;
       },
@@ -347,9 +368,13 @@ export class Panels {
     if (!rows) return;
     try {
       const base = baseName(this.editor.name) || L("문서", "Document");
-      download(mergeDocuments(this.editor, rows, base) as BlobPart, `${base}.zip`, "application/zip");
+      let stopped = false;
+      const zip = await mergeDocuments(this.editor, rows, base, (part) => this.progress(part, L(`문서를 만드는 중 ${Math.floor(part * 100)}%`, `Making the documents, ${Math.floor(part * 100)}%`), () => { stopped = true; }), () => stopped);
+      this.progress(null);
+      if (!zip) return;
+      download(zip as BlobPart, `${base}.zip`, "application/zip");
       toast(L(`문서 ${rows.length - 1}개를 ZIP으로 저장했습니다`, `${rows.length - 1} documents saved as a ZIP file`));
-    } catch (error) { this.editor.onError(error); }
+    } catch (error) { this.progress(null); this.editor.onError(error); }
   }
 
   // Memos and bookmarks

@@ -1,14 +1,15 @@
 import { makeSection, type Model } from "../convert/model.ts";
+import type { SheetKind } from "../convert/book.ts";
 import type { Area, Book } from "../convert/from-xlsx.ts";
 import { L } from "../i18n.ts";
 import { h } from "../util.ts";
 import { check, choice, dialog, field, segments, textInput } from "./kit.ts";
 
 /** Asks which part of a workbook to take, and returns it as a table. `room` is the width for it in points, or null for a new page. */
-export async function chooseSheet(bytes: Uint8Array, name: string, text: string[][] | null, room: number | null): Promise<Model | null> {
-  const { areaName, bookOfRows, MAX_CELLS, parseArea, readBook, sheetTable, shownOf, tooLong, usedArea } = await import("../convert/from-xlsx.ts");
-  const book: Book = text ? bookOfRows(text, name) : readBook(bytes);
-  let index = Math.max(0, book.hidden.indexOf(false)), look = !text, header = true, area: Area | null = null;
+export async function chooseSheet(bytes: Uint8Array, name: string, kind: SheetKind, room: number | null): Promise<Model | null> {
+  const [{ areaName, MAX_CELLS, parseArea, sheetTable, shownOf, tooLong, usedArea }, { openBook }] = await Promise.all([import("../convert/from-xlsx.ts"), import("../convert/book.ts")]);
+  const book: Book = await openBook(bytes, kind, name);
+  let index = Math.max(0, book.hidden.indexOf(false)), look = !book.plain, header = true, area: Area | null = null;
   const place = textInput("", { spellcheck: false, autocomplete: "off", oninput: () => { area = parseArea(place.value); draw(); } });
   const preview = h("div", { class: "sheet-preview", tabindex: 0, role: "region", "aria-label": L("미리 보기", "Preview") }), note = h("p", { class: "hint", role: "status" });
   const size = () => { if (!area) return null; const { rows, cols } = area.r1 - area.r0 > 100_000 || area.c1 - area.c0 > 500 ? { rows: [], cols: [] } : shownOf(book.open(index), area); return { rows: rows.length, cols: cols.length, fits: rows.length * cols.length > 0 && rows.length * cols.length <= MAX_CELLS && cols.length <= 200, long: tooLong(book.open(index), area) }; };
@@ -42,7 +43,7 @@ export async function chooseSheet(bytes: Uint8Array, name: string, text: string[
   const ok = await dialog({
     title: L("표로 가져오기", "Bring in as a table"), wide: true, ok: L("가져오기", "Bring in"), read: () => { const found = size(); return found?.fits && !found.long ? true : undefined; },
     body: h("div", {}, h("div", { class: "row" }, book.names.length > 1 && field(L("시트", "Sheet"), sheets), field(L("범위", "Range"), place)),
-      !text && h("div", { class: "field" }, h("span", {}, L("모양", "Look")), looks), check(L("첫 줄을 제목 줄로", "The first row is a header"), header, (on) => { header = on; draw(); }), preview, note, h("p", { class: "hint" }, L("보이는 값이 글로 들어갑니다. 수식, 차트, 그림은 가져오지 않습니다.", "The values are added as text. Formulas, charts and pictures are not brought in."))),
+      !book.plain && h("div", { class: "field" }, h("span", {}, L("모양", "Look")), looks), check(L("첫 줄을 제목 줄로", "The first row is a header"), header, (on) => { header = on; draw(); }), preview, note, h("p", { class: "hint" }, `${kind === "xls" ? L("XLS와 XLSB에서는 색과 테두리를 옮기지 않습니다. ", "Colours and lines are not taken from XLS and XLSB files. ") : ""}${L("보이는 값이 글로 들어갑니다. 수식, 차트, 그림은 가져오지 않습니다.", "The values are added as text. Formulas, charts and pictures are not brought in.")}`)),
   });
   if (!ok || !area) return null;
   const sheet = book.open(index), width = shownOf(sheet, area).cols.reduce((sum, col) => sum + sheet.widths(col), 0);

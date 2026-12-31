@@ -202,6 +202,15 @@ test("checks an official document", async ({ app, page }) => {
   await expect.poll(() => app.text()).toMatch(/1\. 일시: 2026\. 1\. 6\. 15:00\s+2\. 장소\s+붙임 {2}계획 1부\. {2}끝\./);
   await app.menu("도구", "공문서 점검");
   await expect(page.getByText("고칠 곳을 찾지 못했습니다.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  // Dates and times in tables count as well.
+  await app.read((editor) => { const { doc } = editor; editor.change("표", () => { doc.raw.createTable(0, 0, 0, 2, 2); }); let para = 0; while (para < 5) try { doc.raw.getTableDimensions(0, para, 0); break; } catch { para++; } editor.select({ ctx: doc.cellCtx(doc.tableOf({ sec: 0, para, path: [], ctl: 0 }), 3), p: 0, o: 0 }); });
+  await page.locator(".ime").focus();
+  await page.keyboard.type("2026-01-06 오전 9시");
+  await app.menu("도구", "공문서 점검");
+  await expect(page.locator(".official-row")).toHaveCount(2);
+  await press(app, "고치기");
+  await expect.poll(() => app.text()).toContain("2026. 1. 6. 09:00");
 });
 
 test("shows how far a conversion is, and can stop it", async ({ app, page }) => {

@@ -18,9 +18,10 @@ export interface Sheet {
   empty: number;
   look: (style: number) => Look | null;
 }
-export interface Book { names: string[]; hidden: boolean[]; open: (index: number) => Sheet }
+/** `plain` says that the sheets do not tell how their cells look. */
+export interface Book { names: string[]; hidden: boolean[]; plain?: boolean; open: (index: number) => Sheet }
 
-const MAX_ROWS = 20_000;
+export const MAX_ROWS = 20_000;
 /** Building a table takes longer with every cell, so there is an end to it. */
 export const MAX_CELLS = 5000;
 export const MAX_LETTERS = 300_000;
@@ -200,7 +201,7 @@ export function bookOfRows(rows: string[][], name: string): Book {
     rows: new Map(rows.map((row, r) => [r, new Map(row.map((text, c) => [c, { text: text.trim(), number: /^[-+(₩$]?\s*[\d,]+(\.\d+)?\s*[%)]?$/.test(text.trim()), style: 0 }]))])),
     merges: [], widths: () => 0, hiddenRows: new Set(), hiddenCols: () => false, cut: false, empty: 0, look: () => null,
   };
-  return { names: [name], hidden: [false], open: () => sheet };
+  return { names: [name], hidden: [false], plain: true, open: () => sheet };
 }
 
 /** The part of a sheet that holds something, or null if nothing does. */

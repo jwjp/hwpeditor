@@ -1,6 +1,6 @@
 [package]
 name = "hanpen"
-version = "0.5.0"
+version = "0.5.1"
 description = "Editor for HWP and HWPX documents"
 authors = ["Hanpen contributors"]
 edition = "2021"
